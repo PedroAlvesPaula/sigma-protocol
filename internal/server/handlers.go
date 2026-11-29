@@ -312,7 +312,11 @@ func (s *Server) doPut(ctx context.Context, sess *session, p []byte, addr net.Ad
 func fail(h wire.Header, p []byte) (wire.Header, []byte, func()) { return h, p, nil }
 
 func statsAttrs(st xfer.Stats) []any {
-	return []any{"bytes", st.Bytes, "duração", st.Duration.Round(time.Millisecond),
+	a := []any{"bytes", st.Bytes, "duração", st.Duration.Round(time.Millisecond),
 		"blocos", st.Blocks, "data_enviados", st.DataSent, "retransmissões", st.Retransmissions,
 		"duplicatas", st.Duplicates, "corrompidos", st.Corrupt}
+	if st.RTTSamples > 0 {
+		a = append(a, "rtt_médio", st.RTTAvg.Round(time.Microsecond))
+	}
+	return a
 }

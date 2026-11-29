@@ -236,6 +236,11 @@ func report(op string, server net.Addr, res client.Result, err error, csvPath st
 		fmt.Printf("  DATA recebidos: %d, duplicados: %d, corrompidos descartados: %d\n",
 			st.DataReceived, st.Duplicates, st.Corrupt)
 	}
+	if st.RTTSamples > 0 {
+		fmt.Printf("  RTT: médio %v, mín %v, máx %v (%d amostras)\n",
+			st.RTTAvg.Round(time.Microsecond), st.RTTMin.Round(time.Microsecond),
+			st.RTTMax.Round(time.Microsecond), st.RTTSamples)
+	}
 	status := "ok"
 	if err != nil {
 		status = "erro: " + client.Describe(err)
@@ -251,6 +256,7 @@ func report(op string, server net.Addr, res client.Result, err error, csvPath st
 
 var csvHeader = []string{"timestamp", "op", "server", "file", "bytes", "blocks", "duration_s", "elapsed_s",
 	"goodput_mbps", "data_sent", "retransmissions", "data_received", "duplicates", "corrupt",
+	"rtt_avg_ms", "rtt_min_ms", "rtt_max_ms", "rtt_samples",
 	"sha256_original", "sha256_received", "status"}
 
 func appendCSV(path, op string, server net.Addr, res client.Result, goodput float64, status string) error {
@@ -266,6 +272,7 @@ func appendCSV(path, op string, server net.Addr, res client.Result, goodput floa
 	}
 	st := res.Stats
 	u := func(v uint64) string { return strconv.FormatUint(v, 10) }
+	msOf := func(d time.Duration) string { return strconv.FormatFloat(d.Seconds()*1000, 'f', 3, 64) }
 	w.Write([]string{
 		time.Now().Format(time.RFC3339), op, server.String(), res.Meta.Name,
 		strconv.FormatInt(res.Meta.Size, 10), strconv.FormatUint(uint64(st.Blocks), 10),
@@ -273,6 +280,7 @@ func appendCSV(path, op string, server net.Addr, res client.Result, goodput floa
 		strconv.FormatFloat(res.Elapsed.Seconds(), 'f', 4, 64),
 		strconv.FormatFloat(goodput, 'f', 3, 64),
 		u(st.DataSent), u(st.Retransmissions), u(st.DataReceived), u(st.Duplicates), u(st.Corrupt),
+		msOf(st.RTTAvg), msOf(st.RTTMin), msOf(st.RTTMax), u(st.RTTSamples),
 		hex.EncodeToString(res.Meta.SHA256[:]), hex.EncodeToString(res.Received[:]), status,
 	})
 	w.Flush()
