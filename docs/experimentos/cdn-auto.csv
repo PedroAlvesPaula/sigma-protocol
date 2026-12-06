@@ -1,0 +1,2 @@
+timestamp,op,server,file,bytes,blocks,duration_s,elapsed_s,goodput_mbps,data_sent,retransmissions,data_received,duplicates,corrupt,rtt_avg_ms,rtt_min_ms,rtt_max_ms,rtt_samples,sha256_original,sha256_received,status
+2026-12-06T02:09:53-03:00,GET,127.0.0.1:19411,amostra.bin,262144,227,0.0292,0.0410,71.802,0,0,227,0,0,0.000,0.000,0.000,0,112f282a751d10a40c3faf675d79e318a7979c4b302f5ffa3ef7f54d9aedd2eb,112f282a751d10a40c3faf675d79e318a7979c4b302f5ffa3ef7f54d9aedd2eb,ok

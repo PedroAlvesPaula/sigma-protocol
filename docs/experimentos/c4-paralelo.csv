@@ -1,0 +1,2 @@
+timestamp,op,server,file,bytes,blocks,duration_s,elapsed_s,goodput_mbps,data_sent,retransmissions,data_received,duplicates,corrupt,rtt_avg_ms,rtt_min_ms,rtt_max_ms,rtt_samples,sha256_original,sha256_received,status
+2026-12-06T02:18:15-03:00,GET,127.0.0.1:19404,sigma-80mib.bin,83886080,72566,392.6341,393.0361,1.709,0,0,72566,3879,0,0.000,0.000,0.000,0,f8bb8d0a2b71b899c8701e99f3b7e55ed0f8d33e63a561612f77356bcd4bef70,f8bb8d0a2b71b899c8701e99f3b7e55ed0f8d33e63a561612f77356bcd4bef70,ok

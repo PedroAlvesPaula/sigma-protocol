@@ -1,0 +1,5 @@
+f8bb8d0a2b71b899c8701e99f3b7e55ed0f8d33e63a561612f77356bcd4bef70  work/experiment/shared/sigma-80mib.bin
+f8bb8d0a2b71b899c8701e99f3b7e55ed0f8d33e63a561612f77356bcd4bef70  work/experiment/final-c1/sigma-80mib.bin
+f8bb8d0a2b71b899c8701e99f3b7e55ed0f8d33e63a561612f77356bcd4bef70  work/experiment/final-c2/sigma-80mib.bin
+f8bb8d0a2b71b899c8701e99f3b7e55ed0f8d33e63a561612f77356bcd4bef70  work/experiment/final-c3/sigma-80mib.bin
+f8bb8d0a2b71b899c8701e99f3b7e55ed0f8d33e63a561612f77356bcd4bef70  work/experiment/c4-paralelo/sigma-80mib.bin
