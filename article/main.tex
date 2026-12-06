@@ -1,19 +1,99 @@
 \documentclass[12pt]{article}
-
 \usepackage{sbc-template}
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
 \usepackage[brazil]{babel}
-\usepackage{graphicx,url}
+\makeatletter
+\let\@afterindentfalse\@afterindenttrue
+\@afterindenttrue
+\makeatother
+\usepackage{graphicx,url,booktabs}
 
-\sloppy
+\title{Sigma Protocol: Transferência Confiável de Arquivos sobre UDP}
+\author{\small Pedro Alves de Paula\inst{1}, Lucas dos Anjos Camelo\inst{1}, Emerson Arlindo Meriguis Filho\inst{1}}
+\address{Universidade Federal de Ouro Preto (UFOP)\\ CSI510 -- Redes de Computadores II}
 
-\title{}
-\author{}
-\address{}
-
+\setlength{\intextsep}{7pt plus 2pt minus 2pt}
 \begin{document}
+\maketitle
+\vspace{-10pt}
 
-\null
+\begin{abstract}
+Sigma is a Go application that transfers files reliably over UDP. This report evaluates four combinations of round-trip time and packet loss using 80 MiB downloads, and examines RTT-based server selection in a local two-instance experiment.
+\end{abstract}
+\vspace{5pt}
+
+\begin{resumo}
+O Sigma transfere arquivos sobre UDP com janela deslizante, retransmissão seletiva e verificação SHA-256. Avaliamos downloads de 80 MiB em quatro combinações de RTT e perda e demonstramos a seleção automática entre duas instâncias locais de servidor.
+\end{resumo}
+\vspace{5pt}
+
+\section{Introdução}
+O UDP permite enviar datagramas sem estabelecer uma conexão de transporte, mas não garante que eles cheguem ao destino ou sejam entregues em ordem. Em uma transferência de arquivos, a aplicação precisa detectar perdas, recuperar os blocos ausentes e verificar se o conteúdo recebido corresponde ao original. O Sigma foi desenvolvido em Go para implementar essas funções sobre UDP.
+
+Este trabalho avalia como o atraso e a perda afetam a transferência de um arquivo de 80 MiB. Comparamos quatro cenários de rede e medimos RTT, vazão, taxa de perda e retransmissões. Também demonstramos, em um teste local, como o cliente escolhe entre duas instâncias de servidor com base no RTT observado.
+\section{Implementação}
+O cliente autentica a sessão e pode listar, enviar e receber arquivos. Um cabeçalho binário de 44 bytes identifica o tipo, sessão, transferência, sequência, ACK, janela anunciada e comprimento do payload. O CRC32C permite rejeitar datagramas corrompidos. O emissor usa Selective Repeat e reenvia blocos cujo prazo expirou. O receptor guarda blocos adiantados, confirma cada bloco e grava o prefixo que já está em ordem. O SHA-256 do arquivo recebido é comparado ao hash original antes da publicação do arquivo.
+
+\section{Método experimental}
+Executamos cliente e servidor no mesmo PC Windows usando UDP em loopback e Go 1.26.0. Cada cenário utilizou um download de 83.886.080 bytes, payload máximo de 1.156 bytes e janela configurada em 1.024 blocos em ambos os lados. O simulador aplicou metade do RTT nominal no envio de cada lado e sorteou descartes independentemente nos dois sentidos. Houve uma execução por cenário; as duas execuções com perda se sobrepuseram parcialmente no mesmo PC.
+
+O RTT médio veio de amostras no emissor para DATA confirmados sem retransmissão. A taxa de perda foi calculada com os contadores do simulador (descartes divididos por tentativas nos dois sentidos, incluindo datagramas de controle). A perda das filas do sistema operacional fica fora desse contador. O throughput ofertado considera bytes de payload UDP submetidos pelo servidor ao simulador, com cabeçalhos Sigma e reenvios, divididos pelo tempo de transferência medido no emissor. O goodput expressa bytes úteis divididos pelo tempo de transferência medido no receptor. A contagem de retransmissões considera somente DATA.
+
+A instrumentação de laboratório acrescentou contadores e rastros de envio. Na cópia de teste, a publicação do arquivo usou renomeação por caminho em diretórios privados do experimento, pois a renomeação via \texttt{os.Root} retornou erro neste ambiente Windows. O cabeçalho, a janela e as regras de retransmissão do protocolo foram preservados.
+
+\section{Resultados de desempenho}
+A Tabela~\ref{tab:desempenho} e a Figura~\ref{fig:resultados} resumem os quatro cenários.
+
+\begin{table}[!h]
+\centering\footnotesize
+\caption{Resultados dos downloads de 80 MiB. Taxas em Mbit/s.}
+\label{tab:desempenho}
+\begin{tabular}{lrrrrrr}
+\toprule
+Cenário & RTT alvo & RTT médio & Perda medida & Throughput & Goodput & Retx. \\
+ & (ms) & (ms) & (\%) & & & \\
+\midrule
+C1 & 25 & 29,81 & 0,00 & 266,71 & 259,54 & 0 \\
+C2 & 100 & 101,20 & 0,00 & 80,80 & 89,23 & 1 \\
+C3 & 100 & 106,22 & 4,95 & 2,37 & 2,07 & 7752 \\
+C4 & 400 & 409,03 & 5,08 & 1,97 & 1,71 & 7973 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Sem perda simulada, o goodput caiu de 259,54 para 89,23 Mbit/s entre 25 e 100 ms. A 100 ms, com perda de 4,95\%, o goodput foi de 2,07 Mbit/s, com 7752 reenvios. A 400 ms, o goodput foi de 1,71 Mbit/s. Quando um bloco no começo da janela fica sem confirmação, o emissor aguarda a recuperação antes de avançar a base. Esse efeito limita a vazão mesmo quando vários blocos posteriores já foram confirmados.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=.55\linewidth]{resultados.pdf}
+\caption{Vazões, RTT medido, perda do simulador e retransmissões de DATA por cenário.}
+\label{fig:resultados}
+\end{figure}
+
+\paragraph{Integridade.}
+O arquivo original e os quatro downloads tiveram o mesmo SHA-256. SHA-256 original e recebido\par\nopagebreak\noindent{\small\texttt{f8bb8d0a2b71b899c8701e99f3b7e55ed0f8d33e63a561612f77356bcd4bef70}}
+
+\section{Seleção de servidor e evidências}
+O cliente enviou cinco PINGs a cada instância e comparou as medianas dos RTTs. A instância de porta 19411 foi escolhida (mediana de 10,79 ms, contra 70,49 ms na porta 19412). Para a amostra de 256 KiB, a transferência levou 29,2 ms pela instância escolhida e 151,8 ms ao forçar a instância mais lenta, medindo a transferência após a negociação. Assim como no mapeamento de uma CDN, o cliente selecionou, entre destinos elegíveis, aquele com menor atraso observado. Uma CDN de produção pode considerar também saúde, capacidade, carga e localização de conteúdo. Esta demonstração usou duas portas na mesma máquina. A validação em duas máquinas distintas indicada no enunciado permanece pendente.
+
+Os recortes nas Figuras~\ref{fig:ack} e~\ref{fig:cdn} foram obtidos no Wireshark 5.0, em captura direta na interface de loopback. Os quadros 7136 e 8247 mostram DATA para a sequência 215; o quadro 8268 registra o ACK correspondente. Na Mini-CDN, os quadros 4433--4436 contêm as primeiras sondagens e respostas das duas instâncias. O quadro 4630 mostra o GET enviado à porta 19411. A captura distribuída contém somente datagramas do Sigma e, por isso, tem numeração própria.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=.86\linewidth]{wireshark-ack-retransmissao.png}
+\caption{DATA original, retransmissão após 1,004 s e ACK da sequência 215 após mais 26,2 ms.}
+\label{fig:ack}
+\end{figure}
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=.67\linewidth]{wireshark-mini-cdn.png}
+\caption{PING/PONG nas portas 19411 e 19412, seguidos de GET para a porta 19411. Nesta captura, os RTTs medianos foram 10,85 ms e 70,64 ms, respectivamente.}
+\label{fig:cdn}
+\end{figure}
+
+\section{Conclusão}
+Os quatro downloads preservaram o SHA-256. O goodput observado variou com o RTT e os descartes, e a seleção automática escolheu a instância de menor RTT neste teste local.
 
 \end{document}
