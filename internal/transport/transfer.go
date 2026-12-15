@@ -8,30 +8,25 @@ import (
 	"github.com/PedroAlvesPaula/sigma-protocol/internal/wire"
 )
 
-// IDs identifica uma transferência nos campos Session ID e Transfer ID de
-// todos os datagramas. O transporte ignora datagramas com outros IDs (no
-// cliente o socket é compartilhado com o controle).
+// Datagramas com outros IDs sao ignorados: no cliente o mesmo socket carrega
+// controle e dados, e restos de uma transferencia anterior nao podem vazar.
 type IDs struct {
 	Session  uint64
 	Transfer uint64
 }
 
-// Config parametriza uma transferência Selective Repeat.
 type Config struct {
-	Window     int           // janela local em blocos (-window na CLI)
-	RTO        time.Duration // RTO inicial (antes da primeira amostra de RTT)
-	MaxRetries int           // retransmissões do mesmo bloco antes de desistir
-	Idle       time.Duration // tempo máximo sem nenhum datagrama válido do par
-	Linger     time.Duration // receptor: tempo respondendo FIN repetido após o FIN_ACK
+	Window     int           // em blocos (-window na CLI)
+	RTO        time.Duration // antes da primeira amostra de RTT
+	MaxRetries int           // do mesmo bloco, antes de desistir
+	Idle       time.Duration // sem nenhum datagrama valido do par
+	Linger     time.Duration // receptor segue respondendo FIN repetido (FIN_ACK pode se perder)
 
-	// OnProgress, se não nulo, é chamado periodicamente (emissor e receptor)
-	// com uma amostra do estado da transferência ao vivo — a fonte de dados do
-	// dashboard web (internal/dashboard). É chamado a partir do goroutine da
-	// própria transferência, então deve retornar rápido e não bloquear.
+	// Roda na goroutine da transferencia: se bloquear, atrasa ACKs e
+	// retransmissoes. Tem que ser rapido.
 	OnProgress func(Snapshot)
 }
 
-// DefaultConfig são os valores usados quando um campo vem zerado.
 var DefaultConfig = Config{
 	Window:     32,
 	RTO:        time.Second,
@@ -62,35 +57,26 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-// ErrTimeout indica que o par parou de responder (nenhum datagrama válido
-// dentro de Idle, ou bloco sem ACK após MaxRetries retransmissões).
-var ErrTimeout = errors.New("transport: par não responde")
+var ErrTimeout = errors.New("transport: par nao responde")
 
-// tickInterval é o período de verificação de prazos vencidos no emissor. Fica
-// bem abaixo do RTO mínimo para que a retransmissão seja disparada logo após o
-// vencimento, sem criar um timer por bloco.
+// Um tick periodico em vez de um timer por bloco: com janelas grandes seriam
+// centenas de timers. 10 ms fica bem abaixo do RTO minimo, entao o atraso
+// extra na retransmissao e pequeno.
 const tickInterval = 10 * time.Millisecond
 
-// readPoll limita quanto tempo a goroutine leitora bloqueia em cada ReadFrom.
-// Datagramas que chegam são entregues na hora; o prazo só serve para a leitora
-// reavaliar o sinal de parada periodicamente. Isso funciona em qualquer
-// PacketConn, inclusive no vconn do servidor, cujo SetReadDeadline não destrava
-// um ReadFrom já em andamento (só vale para a próxima leitura).
+// O prazo curto de leitura so existe para a leitora notar o sinal de parada.
+// Nao da para destravar o ReadFrom de fora mudando o prazo, porque no vconn
+// do servidor o novo prazo so vale para a proxima leitura.
 const readPoll = 100 * time.Millisecond
 
-// inbound é um datagrama já decodificado e filtrado por IDs, entregue pela
-// goroutine leitora ao laço de eventos do emissor.
 type inbound struct {
 	h       wire.Header
-	payload []byte // cópia; só preenchido para ERROR
+	payload []byte // so ERROR precisa do payload, e ele e copiado
 }
 
-// readLoop lê o socket, decodifica, filtra pelos IDs da transferência e
-// entrega os cabeçalhos por out. Datagramas corrompidos são contados em corrupt
-// (lido por quem chamou somente após a goroutine terminar, o que o fechamento
-// de done garante). Cada ReadFrom usa um prazo curto (readPoll) só para que a
-// leitora reavalie stop periodicamente; datagramas que chegam são entregues na
-// hora. Termina quando stop é fechado ou o socket dá erro não transitório.
+// Leitura em goroutine separada para o laco principal poder esperar ao mesmo
+// tempo por datagramas e pelo tick de retransmissao num unico select.
+// corrupt nao tem lock: quem chamou so le depois que esta goroutine termina.
 func readLoop(conn PacketConn, ids IDs, out chan<- inbound, stop <-chan struct{}, corrupt *uint64) {
 	buf := make([]byte, 64*1024)
 	for {

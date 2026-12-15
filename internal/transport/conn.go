@@ -1,9 +1,7 @@
-// Package transport implementa a camada de transporte confiável do Sigma
-// Protocol sobre datagramas.
+// Package transport e a camada confiavel (Selective Repeat) sobre UDP.
 //
-// Este arquivo define a abstração de rede usada pelo transporte. Em produção
-// ela é satisfeita por *net.UDPConn; nos testes, por Pipe (em memória) e por
-// LossyConn (simulador de falhas), que podem ser combinados.
+// Depende so de uma interface minima de socket para os testes rodarem em
+// memoria (Pipe) e com falhas controladas (LossyConn), sem rede de verdade.
 package transport
 
 import (
@@ -13,7 +11,6 @@ import (
 	"time"
 )
 
-// PacketConn é o subconjunto de net.PacketConn de que o transporte precisa.
 type PacketConn interface {
 	ReadFrom(p []byte) (n int, addr net.Addr, err error)
 	WriteTo(p []byte, addr net.Addr) (int, error)
@@ -22,32 +19,26 @@ type PacketConn interface {
 	Close() error
 }
 
-// O socket UDP real satisfaz a interface sem adaptação.
 var _ PacketConn = (*net.UDPConn)(nil)
 
-// DefaultQueueSize é a capacidade padrão, em datagramas, das filas de
-// recepção simuladas. Quando a fila enche, novos datagramas são descartados,
-// como ocorre com o buffer de recepção de um socket UDP.
+// Fila cheia descarta, como o buffer de um socket UDP. Bloquear o escritor
+// esconderia problemas de controle de fluxo nos testes.
 const DefaultQueueSize = 4096
 
-// datagram é um datagrama enfileirado para leitura.
 type datagram struct {
 	data []byte
 	addr net.Addr
 }
 
-// packetQueue é uma fila limitada de datagramas com semântica de leitura
-// semelhante à de um socket: ReadFrom bloqueia até chegar um datagrama, o
-// prazo de leitura expirar ou a fila ser fechada.
 type packetQueue struct {
 	ch     chan datagram
 	closed chan struct{}
 	once   sync.Once
 
 	mu         sync.Mutex
-	err        error         // erro devolvido após o fechamento
-	deadline   time.Time     // prazo de leitura; zero = sem prazo
-	deadlineCh chan struct{} // fechado quando o prazo muda
+	err        error         // devolvido apos o fechamento
+	deadline   time.Time     // zero = sem prazo
+	deadlineCh chan struct{} // fechado quando o prazo muda, acorda leitores bloqueados
 }
 
 func newPacketQueue(size int) *packetQueue {
@@ -61,8 +52,6 @@ func newPacketQueue(size int) *packetQueue {
 	}
 }
 
-// push enfileira d sem bloquear. Retorna false se a fila estiver cheia ou
-// fechada (o datagrama é descartado).
 func (q *packetQueue) push(d datagram) bool {
 	select {
 	case <-q.closed:
@@ -77,8 +66,7 @@ func (q *packetQueue) push(d datagram) bool {
 	}
 }
 
-// read copia o próximo datagrama para p. Se p for menor que o datagrama, o
-// excedente é descartado, como em UDP.
+// Buffer menor que o datagrama trunca, como em UDP.
 func (q *packetQueue) read(p []byte) (int, net.Addr, error) {
 	for {
 		q.mu.Lock()
@@ -107,7 +95,7 @@ func (q *packetQueue) read(p []byte) (int, net.Addr, error) {
 		if !retry {
 			return n, addr, err
 		}
-		// Prazo alterado durante a espera: recomeça com o novo valor.
+		// Prazo mudou durante a espera: recomeca com o novo valor.
 	}
 }
 
@@ -132,7 +120,6 @@ func (q *packetQueue) setDeadline(t time.Time) {
 	q.deadlineCh = make(chan struct{})
 }
 
-// close fecha a fila; leituras pendentes e futuras retornam err.
 func (q *packetQueue) close(err error) {
 	q.once.Do(func() {
 		q.mu.Lock()
@@ -157,23 +144,18 @@ func (q *packetQueue) isClosed() bool {
 	}
 }
 
-// MemAddr é o endereço de uma ponta de Pipe.
 type MemAddr string
 
 func (a MemAddr) Network() string { return "mem" }
 func (a MemAddr) String() string  { return string(a) }
 
-// memConn é uma ponta de Pipe.
 type memConn struct {
 	local MemAddr
 	in    *packetQueue
 	peer  *memConn
 }
 
-// Pipe cria duas pontas de uma conexão de datagramas em memória. Tudo que
-// uma ponta escreve chega à outra, em ordem, sem perdas, exceto quando a fila
-// de recepção (queueSize datagramas; <= 0 usa DefaultQueueSize) está cheia.
-// O endereço de destino passado a WriteTo é ignorado.
+// Canal perfeito (sem perda, em ordem); as falhas vem de LossyConn por cima.
 func Pipe(queueSize int) (a, b PacketConn) {
 	ca := &memConn{local: "mem-a", in: newPacketQueue(queueSize)}
 	cb := &memConn{local: "mem-b", in: newPacketQueue(queueSize)}
@@ -187,8 +169,7 @@ func (c *memConn) WriteTo(p []byte, _ net.Addr) (int, error) {
 	if c.in.isClosed() {
 		return 0, net.ErrClosed
 	}
-	// Datagrama descartado silenciosamente se a outra ponta estiver cheia
-	// ou fechada, como em UDP.
+	// Descarta em silencio se o outro lado estiver cheio ou fechado, como UDP.
 	c.peer.in.push(datagram{data: append([]byte(nil), p...), addr: c.local})
 	return len(p), nil
 }

@@ -9,15 +9,13 @@ import (
 	"time"
 )
 
-// Impairment descreve as falhas aplicadas aos datagramas em uma direção.
-// Probabilidades vão de 0 a 1 e são sorteadas de forma independente para
-// cada datagrama.
+// Probabilidades em [0, 1], sorteadas de forma independente por datagrama.
 type Impairment struct {
-	Loss      float64       // probabilidade de descartar o datagrama
-	Duplicate float64       // probabilidade de entregar uma cópia extra
-	Corrupt   float64       // probabilidade de alterar um byte de cada cópia
-	Delay     time.Duration // atraso fixo de cada cópia
-	Jitter    time.Duration // atraso extra uniforme em [0, Jitter); gera reordenação
+	Loss      float64
+	Duplicate float64 // entrega uma copia extra
+	Corrupt   float64 // altera um byte de cada copia
+	Delay     time.Duration
+	Jitter    time.Duration // extra uniforme em [0, Jitter); e o que gera reordenacao
 }
 
 func (im Impairment) validate(dir string) error {
@@ -31,48 +29,41 @@ func (im Impairment) validate(dir string) error {
 		}
 	}
 	if im.Delay < 0 || im.Jitter < 0 {
-		return fmt.Errorf("transport: %s: Delay e Jitter não podem ser negativos", dir)
+		return fmt.Errorf("transport: %s: Delay e Jitter nao podem ser negativos", dir)
 	}
 	return nil
 }
 
-// LossyConfig configura um LossyConn.
 type LossyConfig struct {
-	// Seed torna os sorteios reprodutíveis. Cada direção usa um gerador
-	// próprio derivado da semente, de modo que o tráfego de uma direção não
-	// altera os sorteios da outra.
-	Seed uint64
-	// Send é aplicado aos datagramas escritos com WriteTo.
-	Send Impairment
-	// Recv é aplicado aos datagramas lidos da conexão interna.
-	Recv Impairment
-	// QueueSize é a capacidade da fila de recepção; <= 0 usa DefaultQueueSize.
+	// Um gerador por direcao: assim o volume de ACKs nao muda os sorteios
+	// aplicados aos DATA, e o mesmo experimento se repete igual.
+	Seed      uint64
+	Send      Impairment
+	Recv      Impairment
 	QueueSize int
 }
 
-// DirectionStats conta os eventos de uma direção.
 type DirectionStats struct {
-	Packets    uint64 // datagramas que entraram no simulador
-	Dropped    uint64 // descartados por Loss
-	Duplicated uint64 // que ganharam uma cópia extra
-	Corrupted  uint64 // cópias com um byte alterado
-	Overflow   uint64 // descartados por fila de recepção cheia (só Recv)
+	Packets    uint64
+	Dropped    uint64
+	Duplicated uint64
+	Corrupted  uint64
+	Overflow   uint64 // fila de recepcao cheia (so Recv)
 }
 
-// LossyStats agrega as duas direções.
 type LossyStats struct {
 	Send, Recv DirectionStats
 }
 
-// LossyConn envolve um PacketConn e aplica perda, duplicação, corrupção,
-// atraso e reordenação nos dois sentidos, com sorteios reprodutíveis.
+// Simulador de falhas usado nos testes e nos experimentos sem netem.
 //
-// Cada datagrama é agendado de forma independente (time.AfterFunc); o laço
-// de envio nunca dorme, para não introduzir gargalo artificial. Com atraso
-// zero, a entrega é síncrona e a ordem é preservada.
+// Cada datagrama atrasado tem seu proprio time.AfterFunc em vez de uma fila
+// com sleep: dormir no WriteTo limitaria a vazao do emissor e mediria o
+// simulador, nao o protocolo.
 //
-// SetReadDeadline atua sobre a fila interna do LossyConn: a conexão interna
-// é lida continuamente por uma goroutine própria até Close.
+// A conexao interna e lida por uma goroutine propria, e SetReadDeadline atua
+// sobre a fila do LossyConn; assim a perda na recepcao funciona sobre
+// qualquer PacketConn.
 type LossyConn struct {
 	inner PacketConn
 	send  *impairer
@@ -86,8 +77,7 @@ type LossyConn struct {
 
 var _ PacketConn = (*LossyConn)(nil)
 
-// NewLossyConn cria um LossyConn sobre inner. A partir daqui inner pertence
-// ao LossyConn e não deve ser lido diretamente.
+// inner passa a ser do LossyConn; ler dele por fora rouba datagramas.
 func NewLossyConn(inner PacketConn, cfg LossyConfig) (*LossyConn, error) {
 	if err := cfg.Send.validate("Send"); err != nil {
 		return nil, err
@@ -97,7 +87,7 @@ func NewLossyConn(inner PacketConn, cfg LossyConfig) (*LossyConn, error) {
 	}
 	c := &LossyConn{
 		inner: inner,
-		// Constantes distintas separam os fluxos aleatórios das direções.
+		// Constantes distintas separam os fluxos aleatorios das direcoes.
 		send:     newImpairer(cfg.Send, cfg.Seed, 0x53454e44), // "SEND"
 		recv:     newImpairer(cfg.Recv, cfg.Seed, 0x52454356), // "RECV"
 		queue:    newPacketQueue(cfg.QueueSize),
@@ -130,14 +120,11 @@ func (c *LossyConn) readLoop() {
 	}
 }
 
-// ReadFrom lê o próximo datagrama já submetido às falhas de recepção.
 func (c *LossyConn) ReadFrom(p []byte) (int, net.Addr, error) {
 	return c.queue.read(p)
 }
 
-// WriteTo submete p às falhas de envio. Como em UDP, um datagrama
-// descartado ou atrasado não gera erro; erros só são devolvidos quando a
-// entrega à conexão interna é síncrona.
+// Como em UDP, descarte ou atraso nao viram erro para quem escreve.
 func (c *LossyConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 	if c.isClosed() {
 		return 0, net.ErrClosed
@@ -159,7 +146,6 @@ func (c *LossyConn) SetReadDeadline(t time.Time) error {
 
 func (c *LossyConn) LocalAddr() net.Addr { return c.inner.LocalAddr() }
 
-// Close fecha a conexão interna e descarta entregas ainda agendadas.
 func (c *LossyConn) Close() error {
 	var err error
 	c.closeOnce.Do(func() {
@@ -171,7 +157,6 @@ func (c *LossyConn) Close() error {
 	return err
 }
 
-// Stats retorna um retrato dos contadores.
 func (c *LossyConn) Stats() LossyStats {
 	return LossyStats{Send: c.send.snapshot(), Recv: c.recv.snapshot()}
 }
@@ -185,7 +170,6 @@ func (c *LossyConn) isClosed() bool {
 	}
 }
 
-// impairer aplica um Impairment com gerador próprio.
 type impairer struct {
 	cfg Impairment
 
@@ -203,8 +187,8 @@ type delivery struct {
 	delay time.Duration
 }
 
-// plan sorteia o destino de p: nenhuma, uma ou duas cópias, cada uma
-// possivelmente corrompida e com seu próprio atraso.
+// Sorteia tudo antes de entregar qualquer copia, para a sequencia de
+// numeros aleatorios nao depender do tempo de entrega.
 func (im *impairer) plan(p []byte) []delivery {
 	im.mu.Lock()
 	defer im.mu.Unlock()
@@ -224,7 +208,7 @@ func (im *impairer) plan(p []byte) []delivery {
 		b := append([]byte(nil), p...)
 		if im.cfg.Corrupt > 0 && len(b) > 0 && im.rng.Float64() < im.cfg.Corrupt {
 			im.stats.Corrupted++
-			// XOR com valor não nulo: o byte sempre muda.
+			// XOR com valor nao nulo: o byte sempre muda.
 			b[im.rng.IntN(len(b))] ^= byte(1 + im.rng.IntN(255))
 		}
 		d := im.cfg.Delay
@@ -236,8 +220,6 @@ func (im *impairer) plan(p []byte) []delivery {
 	return out
 }
 
-// apply executa o plano para p. Entregas sem atraso acontecem na hora; as
-// demais são agendadas e canceladas se closed for fechado antes.
 func (im *impairer) apply(p []byte, closed <-chan struct{}, deliver func([]byte) error) error {
 	var first error
 	for _, d := range im.plan(p) {

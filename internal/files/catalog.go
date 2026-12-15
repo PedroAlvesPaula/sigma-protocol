@@ -15,51 +15,48 @@ import (
 	"unicode/utf8"
 )
 
-// MaxNameLen é o tamanho máximo, em bytes UTF-8, de um nome de arquivo.
+// Em bytes, nao em caracteres: e o limite da maioria dos sistemas de arquivos.
 const MaxNameLen = 255
 
-// tmpPrefix marca arquivos temporários; nomes que começam com "." ficam fora
-// do catálogo e não podem ser pedidos pelo cliente.
+// Comeca com "." porque nomes com ponto inicial ficam fora do catalogo: um
+// upload em andamento nunca aparece no LIST nem pode ser baixado.
 const tmpPrefix = ".sigma-tmp-"
 
-// Erros do pacote. Use errors.Is; cada um corresponde a um código de ERROR
-// do protocolo (ver docs/protocolo.md).
+// Cada erro mapeia para um codigo de ERROR do protocolo (proto.CodeFor).
 var (
-	ErrInvalidName  = errors.New("files: nome de arquivo inválido")
-	ErrNotFound     = errors.New("files: arquivo não encontrado")
-	ErrExists       = errors.New("files: arquivo já existe")
-	ErrTooLarge     = errors.New("files: arquivo excede o tamanho máximo")
+	ErrInvalidName  = errors.New("files: nome de arquivo invalido")
+	ErrNotFound     = errors.New("files: arquivo nao encontrado")
+	ErrExists       = errors.New("files: arquivo ja existe")
+	ErrTooLarge     = errors.New("files: arquivo excede o tamanho maximo")
 	ErrSizeMismatch = errors.New("files: tamanho recebido difere do anunciado")
 )
 
-// ValidateName aceita apenas um nome simples (um único componente de
-// caminho): sem separadores, sem "." inicial, sem caracteres de controle,
-// UTF-8 válido e com no máximo MaxNameLen bytes.
+// So aceita um componente de caminho. O os.Root ja impede sair do diretorio,
+// mas recusar cedo da uma mensagem de erro melhor ao cliente e evita nomes
+// que quebram terminal/log (caracteres de controle).
 func ValidateName(name string) error {
 	switch {
 	case name == "", len(name) > MaxNameLen:
 		return fmt.Errorf("%w: tamanho %d", ErrInvalidName, len(name))
 	case !utf8.ValidString(name):
-		return fmt.Errorf("%w: UTF-8 inválido", ErrInvalidName)
+		return fmt.Errorf("%w: UTF-8 invalido", ErrInvalidName)
 	case strings.ContainsAny(name, `/\`):
-		return fmt.Errorf("%w: %q contém separador de caminho", ErrInvalidName, name)
+		return fmt.Errorf("%w: %q contem separador de caminho", ErrInvalidName, name)
 	case strings.HasPrefix(name, "."):
-		return fmt.Errorf("%w: %q começa com ponto", ErrInvalidName, name)
+		return fmt.Errorf("%w: %q comeca com ponto", ErrInvalidName, name)
 	case strings.ContainsFunc(name, unicode.IsControl):
-		return fmt.Errorf("%w: %q contém caractere de controle", ErrInvalidName, name)
+		return fmt.Errorf("%w: %q contem caractere de controle", ErrInvalidName, name)
 	}
 	return nil
 }
 
-// Entry descreve um arquivo do catálogo.
 type Entry struct {
 	Name string `json:"name"`
 	Size int64  `json:"size"`
 }
 
-// Catalog dá acesso aos arquivos de um diretório. Todo acesso passa por
-// os.Root, que impede sair do diretório inclusive por links simbólicos.
-// É seguro para uso concorrente.
+// Todo acesso passa por os.Root, que barra fuga do diretorio inclusive via
+// link simbolico, coisa que validar o nome sozinho nao garante.
 type Catalog struct {
 	root *os.Root
 
@@ -73,23 +70,18 @@ type cachedHash struct {
 	sum   [sha256.Size]byte
 }
 
-// OpenCatalog abre o diretório dir. Feche com Close.
 func OpenCatalog(dir string) (*Catalog, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, fmt.Errorf("files: abrindo diretório %q: %w", dir, err)
+		return nil, fmt.Errorf("files: abrindo diretorio %q: %w", dir, err)
 	}
 	return &Catalog{root: root, hashes: map[string]cachedHash{}}, nil
 }
 
-// Dir retorna o caminho do diretório do catálogo.
 func (c *Catalog) Dir() string { return c.root.Name() }
 
-// Close libera o diretório. Arquivos já abertos continuam válidos.
 func (c *Catalog) Close() error { return c.root.Close() }
 
-// List retorna os arquivos regulares do diretório, em ordem de nome. Links
-// simbólicos, subdiretórios e arquivos ocultos/temporários são omitidos.
 func (c *Catalog) List() ([]Entry, error) {
 	d, err := c.root.Open(".")
 	if err != nil {
@@ -115,8 +107,6 @@ func (c *Catalog) List() ([]Entry, error) {
 	return out, nil
 }
 
-// Open abre o arquivo regular name para leitura. O *os.File retornado
-// implementa io.ReaderAt e pode ser passado diretamente ao transporte.
 func (c *Catalog) Open(name string) (*os.File, int64, error) {
 	if err := ValidateName(name); err != nil {
 		return nil, 0, err
@@ -135,7 +125,7 @@ func (c *Catalog) Open(name string) (*os.File, int64, error) {
 	}
 	if !info.Mode().IsRegular() {
 		f.Close()
-		return nil, 0, fmt.Errorf("%w: %q não é um arquivo regular", ErrNotFound, name)
+		return nil, 0, fmt.Errorf("%w: %q nao e um arquivo regular", ErrNotFound, name)
 	}
 	if info.Size() > MaxFileSize {
 		f.Close()
@@ -144,8 +134,8 @@ func (c *Catalog) Open(name string) (*os.File, int64, error) {
 	return f, info.Size(), nil
 }
 
-// Hash retorna o SHA-256 do arquivo name. O resultado fica em cache enquanto
-// tamanho e data de modificação não mudarem, para não reler 80 MB a cada GET.
+// Cache por (tamanho, mtime) para nao reler o arquivo inteiro a cada GET; o
+// META precisa do hash antes do primeiro DATA, entao isso vira latencia.
 func (c *Catalog) Hash(name string) ([sha256.Size]byte, error) {
 	f, _, err := c.Open(name)
 	if err != nil {
@@ -174,7 +164,6 @@ func (c *Catalog) Hash(name string) ([sha256.Size]byte, error) {
 	return sum, nil
 }
 
-// exists informa se name já existe no diretório (qualquer tipo).
 func (c *Catalog) exists(name string) (bool, error) {
 	_, err := c.root.Lstat(name)
 	if err == nil {
@@ -186,7 +175,6 @@ func (c *Catalog) exists(name string) (bool, error) {
 	return false, err
 }
 
-// HashReader calcula o SHA-256 de tudo que r produz.
 func HashReader(r io.Reader) ([sha256.Size]byte, error) {
 	h := sha256.New()
 	var sum [sha256.Size]byte
@@ -197,8 +185,7 @@ func HashReader(r io.Reader) ([sha256.Size]byte, error) {
 	return sum, nil
 }
 
-// HashFile calcula o SHA-256 do arquivo em path (usado pelo cliente no PUT,
-// fora de um Catalog).
+// Fora do Catalog porque o cliente pode enviar arquivo de qualquer caminho.
 func HashFile(path string) ([sha256.Size]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {

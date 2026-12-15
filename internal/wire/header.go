@@ -1,10 +1,8 @@
-// Package wire implementa o formato binário dos datagramas do Sigma Protocol
-// (versão 1), conforme docs/protocolo.md.
+// Package wire implementa o formato binario dos datagramas (docs/protocolo.md).
 //
-// Todo datagrama é formado por um cabeçalho fixo de 44 bytes seguido de um
-// payload de 0 a 1.156 bytes. Inteiros são unsigned em network byte order
-// (big-endian). O campo Checksum é um CRC32C (Castagnoli) calculado sobre o
-// cabeçalho, com o próprio campo zerado, mais o payload.
+// Cabecalho fixo de 44 bytes + payload, tudo em big-endian. O limite de 1200
+// bytes por datagrama evita fragmentacao IP em redes com MTU 1500; em caminhos
+// com MTU menor ainda pode fragmentar.
 package wire
 
 import (
@@ -14,21 +12,14 @@ import (
 	"hash/crc32"
 )
 
-// Constantes do protocolo, versão 1.
 const (
-	// Magic identifica datagramas Sigma: ASCII "SGMA".
-	Magic uint32 = 0x53474D41
-	// Version é a versão do formato implementada por este pacote.
-	Version uint8 = 1
-	// HeaderLen é o tamanho fixo do cabeçalho na versão 1.
-	HeaderLen = 44
-	// MaxDatagram é o tamanho máximo de um datagrama de aplicação.
-	MaxDatagram = 1200
-	// MaxPayload é o tamanho máximo do payload de um datagrama.
-	MaxPayload = MaxDatagram - HeaderLen
+	Magic       uint32 = 0x53474D41 // "SGMA", facilita achar os pacotes numa captura
+	Version     uint8  = 1
+	HeaderLen          = 44
+	MaxDatagram        = 1200
+	MaxPayload         = MaxDatagram - HeaderLen
 )
 
-// Offsets dos campos dentro do cabeçalho.
 const (
 	offMagic      = 0
 	offVersion    = 4
@@ -44,23 +35,23 @@ const (
 	offChecksum   = 40
 )
 
-// Erros de validação. Use errors.Is para identificá-los; as mensagens
-// retornadas trazem detalhes adicionais.
 var (
-	ErrShort           = errors.New("wire: datagrama menor que o cabeçalho")
-	ErrBadMagic        = errors.New("wire: magic inválido")
-	ErrVersion         = errors.New("wire: versão não suportada")
+	ErrShort           = errors.New("wire: datagrama menor que o cabecalho")
+	ErrBadMagic        = errors.New("wire: magic invalido")
+	ErrVersion         = errors.New("wire: versao nao suportada")
 	ErrLength          = errors.New("wire: tamanho inconsistente")
-	ErrChecksum        = errors.New("wire: checksum inválido")
+	ErrChecksum        = errors.New("wire: checksum invalido")
 	ErrFlags           = errors.New("wire: flags reservadas diferentes de zero")
 	ErrType            = errors.New("wire: tipo de mensagem desconhecido")
-	ErrPayloadTooLarge = errors.New("wire: payload excede o máximo")
+	ErrPayloadTooLarge = errors.New("wire: payload excede o maximo")
 	ErrShortBuffer     = errors.New("wire: buffer de destino insuficiente")
 )
 
+// CRC32C porque o checksum de 16 bits do UDP e fraco (e opcional no IPv4).
+// O Go calcula com instrucao de hardware, entao o custo por bloco e baixo.
+// Protege contra corrupcao acidental; a integridade do arquivo vem do SHA-256.
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 
-// Header é a representação em memória do cabeçalho de 44 bytes.
 type Header struct {
 	Magic      uint32
 	Version    uint8
@@ -73,19 +64,15 @@ type Header struct {
 	Window     uint32
 	PayloadLen uint16
 	HeaderLen  uint16
-	Checksum   uint32 // CRC32C (Castagnoli)
+	Checksum   uint32
 }
 
-// Encode escreve em dst o datagrama formado por h e payload e retorna o
-// número de bytes escritos.
-//
-// Os campos Magic, Version, PayloadLen, HeaderLen e Checksum de h são
-// ignorados e preenchidos por Encode. O payload pode ocupar a mesma memória
-// que dst[HeaderLen:], o que permite montar o payload no próprio buffer de
-// envio sem cópia adicional.
+// Magic, Version, PayloadLen, HeaderLen e Checksum de h sao ignorados e
+// calculados aqui. payload pode apontar para dst[HeaderLen:], o que deixa o
+// chamador montar o payload direto no buffer de envio, sem copia extra.
 func Encode(dst []byte, h Header, payload []byte) (int, error) {
 	if len(payload) > MaxPayload {
-		return 0, fmt.Errorf("%w: %d bytes (máximo %d)", ErrPayloadTooLarge, len(payload), MaxPayload)
+		return 0, fmt.Errorf("%w: %d bytes (maximo %d)", ErrPayloadTooLarge, len(payload), MaxPayload)
 	}
 	if !h.Type.Valid() {
 		return 0, fmt.Errorf("%w: %d", ErrType, uint8(h.Type))
@@ -99,8 +86,8 @@ func Encode(dst []byte, h Header, payload []byte) (int, error) {
 	}
 
 	b := dst[:n]
-	// O payload é copiado primeiro: se ele estiver sobreposto a b, copy
-	// trata a sobreposição corretamente e o cabeçalho não é afetado.
+	// Copia o payload antes de escrever o cabecalho: se ele ja estiver em
+	// b[HeaderLen:], a copia e um no-op e nada e sobrescrito.
 	copy(b[HeaderLen:], payload)
 
 	be := binary.BigEndian
@@ -120,15 +107,12 @@ func Encode(dst []byte, h Header, payload []byte) (int, error) {
 	return n, nil
 }
 
-// Decode valida um datagrama recebido e retorna seu cabeçalho e payload.
+// A ordem das validacoes segue docs/protocolo.md: primeiro o que e barato e
+// descarta lixo de outras aplicacoes (tamanho, magic, versao), depois o CRC.
+// Sessao e transferencia ficam para o transporte.
 //
-// As validações seguem a ordem de docs/protocolo.md: tamanho mínimo, Magic,
-// Version, Header length, Payload length, CRC32C, Flags e Type. A
-// associação a sessão/transferência é responsabilidade da camada de
-// transporte.
-//
-// O payload retornado é uma fatia de datagram, sem cópia: quem precisar
-// guardá-lo depois que o buffer for reutilizado deve copiá-lo.
+// O payload devolvido aponta para dentro de datagram; quem for guarda-lo
+// alem da vida do buffer precisa copiar.
 func Decode(datagram []byte) (Header, []byte, error) {
 	var h Header
 	if len(datagram) < HeaderLen {
@@ -150,7 +134,7 @@ func Decode(datagram []byte) (Header, []byte, error) {
 	}
 	h.PayloadLen = be.Uint16(datagram[offPayloadLen:])
 	if h.PayloadLen > MaxPayload {
-		return h, nil, fmt.Errorf("%w: payload length %d (máximo %d)", ErrLength, h.PayloadLen, MaxPayload)
+		return h, nil, fmt.Errorf("%w: payload length %d (maximo %d)", ErrLength, h.PayloadLen, MaxPayload)
 	}
 	if got := len(datagram) - HeaderLen; int(h.PayloadLen) != got {
 		return h, nil, fmt.Errorf("%w: payload length %d, mas o datagrama traz %d bytes", ErrLength, h.PayloadLen, got)

@@ -2,18 +2,17 @@ package transport
 
 import "time"
 
-// rtoEstimator estima o RTO (Retransmission TimeOut) a partir das amostras de
-// RTT, no espírito da RFC 6298.
+// RTO no estilo da RFC 6298:
 //
-//	SRTT   = média móvel do RTT (7/8 do antigo + 1/8 da nova amostra)
-//	RTTVAR = variação do RTT (3/4 da antiga + 1/4 de |SRTT − amostra|)
-//	RTO    = SRTT + max(G, 4·RTTVAR), limitado a [floor, ceil]
+//	SRTT   = 7/8 SRTT + 1/8 amostra
+//	RTTVAR = 3/4 RTTVAR + 1/4 |SRTT - amostra|
+//	RTO    = SRTT + max(G, 4*RTTVAR), limitado a [floor, ceil]
 //
-// G é a granularidade do relógio. O backoff exponencial (dobrar o RTO a cada
-// retransmissão do mesmo bloco) não fica aqui: é aplicado pelo emissor em
-// backoff, usando o número de retransmissões do bloco. Assim o RTO "volta ao
-// valor calculado" assim que chega uma amostra válida (regra de Karn: o
-// emissor só chama Sample para blocos nunca retransmitidos).
+// O backoff exponencial e calculado por bloco (Backoff) em vez de alterar o
+// estado aqui. Assim um bloco azarado nao infla o RTO dos outros, e o valor
+// volta ao normal na proxima amostra valida. O emissor so amostra blocos
+// nunca retransmitidos (regra de Karn), porque o ACK de um bloco reenviado
+// nao diz a qual envio ele responde.
 type rtoEstimator struct {
 	srtt, rttvar time.Duration
 	hasSample    bool
@@ -25,13 +24,12 @@ type rtoEstimator struct {
 
 const (
 	rtoCeil    = 5 * time.Second
-	rtoFloorHi = 200 * time.Millisecond // piso de produção (RFC 6298 §2.4)
-	clockG     = time.Millisecond       // granularidade do relógio
+	rtoFloorHi = 200 * time.Millisecond // piso de producao (RFC 6298, secao 2.4)
+	clockG     = time.Millisecond       // granularidade do relogio
 )
 
-// newRTO cria um estimador com RTO inicial. O piso é 200 ms (recomendação da
-// RFC 6298), exceto quando o RTO inicial configurado é menor — caso dos testes,
-// que pedem recuperação rápida —, situação em que o piso acompanha o inicial.
+// O piso so desce abaixo de 200 ms quando o RTO inicial configurado e menor,
+// o que so acontece nos testes, que precisam recuperar perdas rapido.
 func newRTO(initial time.Duration) *rtoEstimator {
 	if initial <= 0 {
 		initial = time.Second
@@ -43,7 +41,6 @@ func newRTO(initial time.Duration) *rtoEstimator {
 	return &rtoEstimator{initial: initial, floor: floor, ceil: rtoCeil}
 }
 
-// Sample incorpora uma amostra de RTT (de um bloco nunca retransmitido).
 func (r *rtoEstimator) Sample(rtt time.Duration) {
 	if rtt < clockG {
 		rtt = clockG
@@ -62,7 +59,6 @@ func (r *rtoEstimator) Sample(rtt time.Duration) {
 	r.srtt = (7*r.srtt + rtt) / 8
 }
 
-// Base é o RTO atual, sem backoff.
 func (r *rtoEstimator) Base() time.Duration {
 	if !r.hasSample {
 		return r.clamp(r.initial)
@@ -71,9 +67,6 @@ func (r *rtoEstimator) Base() time.Duration {
 	return r.clamp(v)
 }
 
-// Backoff aplica o recuo exponencial ao RTO base para um bloco já
-// retransmitido retries vezes (1 = primeira retransmissão): dobra o RTO a cada
-// tentativa, respeitando o teto.
 func (r *rtoEstimator) Backoff(retries int) time.Duration {
 	d := r.Base()
 	for i := 0; i < retries && d < r.ceil; i++ {

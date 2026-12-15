@@ -11,9 +11,8 @@ import (
 	"github.com/PedroAlvesPaula/sigma-protocol/internal/wire"
 )
 
-// recvDriver dirige um Receive manualmente: injeta DATA/FIN numa ponta e lê o
-// que o receptor responde, para testar o buffer de reordenação de forma
-// determinística (sem um emissor real).
+// Injeta DATA/FIN a mao em vez de usar um emissor real, para controlar a
+// ordem de chegada e testar o buffer de reordenacao de forma deterministica.
 type recvDriver struct {
 	t    *testing.T
 	a    PacketConn // ponta do teste
@@ -77,7 +76,7 @@ func TestReceiverReorder(t *testing.T) {
 		t.Fatalf("Receive: %v", err)
 	}
 	if !bytes.Equal(d.dst.bytes(), data) {
-		t.Fatal("arquivo escrito difere do original sob reordenação")
+		t.Fatal("arquivo escrito difere do original sob reordenacao")
 	}
 	if st.Duplicates != 0 || st.OutOfWindow != 0 {
 		t.Errorf("duplicatas=%d fora-da-janela=%d, quer 0", st.Duplicates, st.OutOfWindow)
@@ -91,7 +90,7 @@ func TestReceiverDuplicate(t *testing.T) {
 	data := makeData(3 * blockSize)
 	d := startReceiver(t, data, fast(8))
 	d.sendData(0)
-	d.sendData(0) // duplicata do que já foi gravado
+	d.sendData(0) // duplicata do que ja foi gravado
 	d.sendData(1)
 	d.sendData(2)
 	d.sendFin()
@@ -100,7 +99,7 @@ func TestReceiverDuplicate(t *testing.T) {
 		t.Fatalf("Receive: %v", err)
 	}
 	if !bytes.Equal(d.dst.bytes(), data) {
-		t.Fatal("conteúdo difere (duplicata pode ter sido gravada duas vezes)")
+		t.Fatal("conteudo difere (duplicata pode ter sido gravada duas vezes)")
 	}
 	if st.Duplicates != 1 {
 		t.Errorf("duplicatas=%d, quer 1", st.Duplicates)
@@ -115,7 +114,7 @@ func TestReceiverOutOfWindow(t *testing.T) {
 	d := startReceiver(t, data, fast(2)) // janela 2: [rcvBase, rcvBase+2)
 	d.sendData(2)                        // rcvBase=0, 2 >= 0+2: fora da janela
 	d.sendData(0)
-	d.sendData(1) // rcvBase avança para 2
+	d.sendData(1) // rcvBase avanca para 2
 	d.sendData(2) // agora dentro de [2,4)
 	d.sendData(3)
 	d.sendFin()
@@ -124,7 +123,7 @@ func TestReceiverOutOfWindow(t *testing.T) {
 		t.Fatalf("Receive: %v", err)
 	}
 	if !bytes.Equal(d.dst.bytes(), data) {
-		t.Fatal("conteúdo difere")
+		t.Fatal("conteudo difere")
 	}
 	if st.OutOfWindow != 1 {
 		t.Errorf("fora-da-janela=%d, quer 1", st.OutOfWindow)

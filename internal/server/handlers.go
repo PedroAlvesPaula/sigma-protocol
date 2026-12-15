@@ -14,34 +14,34 @@ import (
 	"github.com/PedroAlvesPaula/sigma-protocol/internal/xfer"
 )
 
-// finishedTTL é por quanto tempo o servidor ainda responde a FIN repetido
-// de um upload já concluído.
+// O FIN_ACK do upload pode se perder; por esse tempo o servidor ainda
+// reconfirma FINs repetidos de uma transferencia que ja acabou.
 const finishedTTL = 10 * time.Second
 
-// session é o estado de um cliente. Protegido por Server.mu.
+// Protegido por Server.mu.
 type session struct {
 	id       uint64
-	addr     string // endereço do cliente; datagramas de outro endereço são ignorados
-	nonce    []byte // desafio enviado no CHALLENGE
+	addr     string // datagramas de outro endereco sao ignorados
+	nonce    []byte
 	authed   bool
 	lastSeen time.Time
-	active   int // transferências em andamento
+	active   int
 
-	// Idempotência: a última requisição atendida e a resposta enviada.
-	// Requisição repetida (mesmo Seq) recebe a mesma resposta, sem reexecutar.
+	// Requisicao repetida (mesmo Seq) recebe a mesma resposta sem reexecutar:
+	// um GET retransmitido nao pode abrir uma segunda transferencia.
 	hasLast  bool
 	lastSeq  uint32
 	lastResp []byte
 }
 
-// handleHello inicia uma sessão: gera Session ID e desafio e responde
-// CHALLENGE. HELLO repetido cria outra sessão; a sobra expira sozinha.
+// HELLO repetido cria outra sessao em vez de reaproveitar; a sobra expira
+// sozinha e o servidor nao precisa casar HELLOs (que tem Session ID 0).
 func (s *Server) handleHello(h wire.Header, addr net.Addr) {
 	s.mu.Lock()
 	if len(s.sessions) >= s.cfg.MaxSessions {
 		s.mu.Unlock()
 		s.reply(addr, wire.Header{Type: wire.TypeError, Ack: h.Seq},
-			proto.ErrorPayload(proto.CodeBusy, "limite de sessões atingido"))
+			proto.ErrorPayload(proto.CodeBusy, "limite de sessoes atingido"))
 		return
 	}
 	sess := &session{id: auth.NewID(), addr: addr.String(), nonce: auth.NewNonce(), lastSeen: time.Now()}
@@ -50,10 +50,9 @@ func (s *Server) handleHello(h wire.Header, addr net.Addr) {
 
 	payload, _ := proto.Marshal(proto.Challenge{Nonce: hex.EncodeToString(sess.nonce)})
 	s.reply(addr, wire.Header{Type: wire.TypeChallenge, SessionID: sess.id, Ack: h.Seq}, payload)
-	s.log.Debug("HELLO", "de", addr, "sessão", fmt.Sprintf("%016x", sess.id))
+	s.log.Debug("HELLO", "de", addr, "sessao", fmt.Sprintf("%016x", sess.id))
 }
 
-// handleRequest trata AUTH, LIST, GET e PUT de uma sessão existente.
 func (s *Server) handleRequest(ctx context.Context, h wire.Header, p []byte, addr net.Addr) {
 	errReply := func(code, msg string) {
 		s.reply(addr, wire.Header{Type: wire.TypeError, SessionID: h.SessionID, Ack: h.Seq}, proto.ErrorPayload(code, msg))
@@ -63,30 +62,30 @@ func (s *Server) handleRequest(ctx context.Context, h wire.Header, p []byte, add
 	sess := s.sessions[h.SessionID]
 	if sess == nil || sess.addr != addr.String() {
 		s.mu.Unlock()
-		errReply(proto.CodeNotAuthenticated, "sessão inexistente ou expirada; autentique-se de novo")
+		errReply(proto.CodeNotAuthenticated, "sessao inexistente ou expirada; autentique-se de novo")
 		return
 	}
 	sess.lastSeen = time.Now()
 	if sess.hasLast && h.Seq == sess.lastSeq {
-		resp := sess.lastResp // requisição retransmitida: mesma resposta
+		resp := sess.lastResp // requisicao retransmitida: mesma resposta
 		s.mu.Unlock()
 		s.conn.WriteTo(resp, addr)
 		return
 	}
 	if sess.hasLast && h.Seq < sess.lastSeq {
 		s.mu.Unlock()
-		return // requisição antiga atrasada
+		return // requisicao antiga atrasada
 	}
 	if h.Type != wire.TypeAuth && !sess.authed {
 		s.mu.Unlock()
-		errReply(proto.CodeNotAuthenticated, "sessão não autenticada")
+		errReply(proto.CodeNotAuthenticated, "sessao nao autenticada")
 		return
 	}
 	s.mu.Unlock()
 
 	var rh wire.Header
 	var rp []byte
-	var start func() // GET/PUT: inicia a transferência depois da resposta
+	var start func() // GET/PUT: so inicia depois de enviar a resposta
 	switch h.Type {
 	case wire.TypeAuth:
 		rh, rp = s.doAuth(sess, p)
@@ -121,7 +120,6 @@ func errorFrom(err error) (wire.Header, []byte) {
 	return errorResp(proto.CodeFor(err), err.Error())
 }
 
-// doAuth confere a resposta ao desafio.
 func (s *Server) doAuth(sess *session, p []byte) (wire.Header, []byte) {
 	var a proto.Auth
 	if err := proto.Unmarshal(p, &a); err != nil {
@@ -133,17 +131,16 @@ func (s *Server) doAuth(sess *session, p []byte) (wire.Header, []byte) {
 		return wire.Header{Type: wire.TypeAuthOK}, nil
 	}
 	if sess.nonce == nil || !auth.Verify(s.key, sess.id, sess.nonce, a.MAC) {
-		// Desafio de uso único: depois de uma falha a sessão não serve mais.
+		// Desafio de uso unico: sem isso daria para testar varias senhas no mesmo nonce.
 		sess.nonce = nil
-		s.log.Warn("autenticação recusada", "de", sess.addr)
+		s.log.Warn("autenticacao recusada", "de", sess.addr)
 		return errorResp(proto.CodeAuthFailed, "senha incorreta")
 	}
 	sess.authed, sess.nonce = true, nil
-	s.log.Info("cliente autenticado", "de", sess.addr, "sessão", fmt.Sprintf("%016x", sess.id))
+	s.log.Info("cliente autenticado", "de", sess.addr, "sessao", fmt.Sprintf("%016x", sess.id))
 	return wire.Header{Type: wire.TypeAuthOK}, nil
 }
 
-// doList devolve uma página da listagem que caiba em um datagrama.
 func (s *Server) doList(p []byte) (wire.Header, []byte) {
 	var req proto.ListReq
 	if err := proto.Unmarshal(p, &req); err != nil {
@@ -163,8 +160,8 @@ func (s *Server) doList(p []byte) (wire.Header, []byte) {
 	return wire.Header{Type: wire.TypeListResult}, payload
 }
 
-// ListPage monta o LIST_RESULT com o maior número de entradas, a partir de
-// offset, que caiba no payload de um datagrama.
+// Tenta colocar uma entrada a mais ate o JSON nao caber. Quadratico, mas o
+// payload e de ~1 KB, entao sao poucas entradas por pagina.
 func ListPage(entries []files.Entry, offset int) ([]byte, error) {
 	res := proto.ListResult{Files: []files.Entry{}, Next: -1}
 	best, err := proto.Marshal(res)
@@ -178,7 +175,7 @@ func ListPage(entries []files.Entry, offset int) ([]byte, error) {
 			res.Next = -1
 		}
 		b, err := proto.Marshal(res)
-		if err != nil { // não coube: devolve a página anterior
+		if err != nil { // nao coube: fica a pagina anterior
 			break
 		}
 		best = b
@@ -186,8 +183,7 @@ func ListPage(entries []files.Entry, offset int) ([]byte, error) {
 	return best, nil
 }
 
-// beginTransfer reserva uma transferência e cria sua vconn. Retorna nil se o
-// limite de transferências simultâneas foi atingido.
+// Devolve vconn nil quando o limite de transferencias simultaneas foi atingido.
 func (s *Server) beginTransfer(sess *session, addr net.Addr) (xfer.IDs, *vconn) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -201,8 +197,6 @@ func (s *Server) beginTransfer(sess *session, addr net.Addr) (xfer.IDs, *vconn) 
 	return ids, vc
 }
 
-// endTransfer remove a transferência; finalReply (se houver) passa a
-// responder FIN repetido por finishedTTL.
 func (s *Server) endTransfer(sess *session, ids xfer.IDs, vc *vconn, finalReply []byte) {
 	vc.Close()
 	key := xferKey{ids.Session, ids.Transfer}
@@ -216,7 +210,6 @@ func (s *Server) endTransfer(sess *session, ids xfer.IDs, vc *vconn, finalReply 
 	s.mu.Unlock()
 }
 
-// doGet responde META e inicia o envio do arquivo em outra goroutine.
 func (s *Server) doGet(ctx context.Context, sess *session, p []byte, addr net.Addr) (wire.Header, []byte, func()) {
 	var req proto.GetReq
 	if err := proto.Unmarshal(p, &req); err != nil {
@@ -240,28 +233,27 @@ func (s *Server) doGet(ctx context.Context, sess *session, p []byte, addr net.Ad
 	ids, vc := s.beginTransfer(sess, addr)
 	if vc == nil {
 		f.Close()
-		return fail(errorResp(proto.CodeBusy, "limite de transferências simultâneas atingido"))
+		return fail(errorResp(proto.CodeBusy, "limite de transferencias simultaneas atingido"))
 	}
 
-	// start roda numa goroutine própria depois que handleRequest enviou o
-	// META, para que o primeiro DATA não chegue antes do META.
+	// So roda depois que o META saiu, senao o primeiro DATA poderia chegar
+	// antes e o cliente ainda nao teria a transferencia registrada.
 	start := func() {
 		defer f.Close()
 		log := s.log.With("op", "GET", "arquivo", meta.Name, "cliente", addr.String(),
 			"transfer", fmt.Sprintf("%016x", ids.Transfer))
-		log.Info("início do envio", "bytes", size, "sha256_original", hex.EncodeToString(sum[:]))
+		log.Info("inicio do envio", "bytes", size, "sha256_original", hex.EncodeToString(sum[:]))
 		st, err := xfer.Send(ctx, vc, addr, ids, f, size, s.xferConfig(meta.Name, ids))
 		s.endTransfer(sess, ids, vc, nil)
 		if err != nil {
-			log.Error("envio falhou", "erro", err, "retransmissões", st.Retransmissions)
+			log.Error("envio falhou", "erro", err, "retransmissoes", st.Retransmissions)
 			return
 		}
-		log.Info("envio concluído", statsAttrs(st)...)
+		log.Info("envio concluido", statsAttrs(st)...)
 	}
 	return wire.Header{Type: wire.TypeMeta, TransferID: ids.Transfer}, payload, start
 }
 
-// doPut valida o META do upload, responde META_ACK e inicia o recebimento.
 func (s *Server) doPut(ctx context.Context, sess *session, p []byte, addr net.Addr) (wire.Header, []byte, func()) {
 	meta, err := files.UnmarshalMeta(p)
 	if err != nil {
@@ -274,16 +266,16 @@ func (s *Server) doPut(ctx context.Context, sess *session, p []byte, addr net.Ad
 	ids, vc := s.beginTransfer(sess, addr)
 	if vc == nil {
 		sink.Abort()
-		return fail(errorResp(proto.CodeBusy, "limite de transferências simultâneas atingido"))
+		return fail(errorResp(proto.CodeBusy, "limite de transferencias simultaneas atingido"))
 	}
 
 	start := func() {
 		log := s.log.With("op", "PUT", "arquivo", meta.Name, "cliente", addr.String(),
 			"transfer", fmt.Sprintf("%016x", ids.Transfer))
-		log.Info("início do recebimento", "bytes", meta.Size, "sha256_original", hex.EncodeToString(meta.SHA256[:]))
+		log.Info("inicio do recebimento", "bytes", meta.Size, "sha256_original", hex.EncodeToString(meta.SHA256[:]))
 		st, err := xfer.Receive(ctx, vc, addr, ids, sink, meta.Size, s.xferConfig(meta.Name, ids), sink.Commit)
 
-		// Resposta final guardada para FIN repetido depois do fim.
+		// Guardada para reconfirmar FIN repetido depois do fim.
 		var final wire.Header
 		var payload []byte
 		if err == nil {
@@ -303,16 +295,15 @@ func (s *Server) doPut(ctx context.Context, sess *session, p []byte, addr net.Ad
 			log.Error("recebimento falhou", "erro", err, "sha256_recebido", hex.EncodeToString(got[:]))
 			return
 		}
-		log.Info("recebimento concluído", append(statsAttrs(st), "sha256_recebido", hex.EncodeToString(got[:]))...)
+		log.Info("recebimento concluido", append(statsAttrs(st), "sha256_recebido", hex.EncodeToString(got[:]))...)
 	}
 	return wire.Header{Type: wire.TypeMetaAck, TransferID: ids.Transfer, Window: uint32(max(1, s.cfg.Xfer.Window))}, nil, start
 }
 
-// fail adapta uma resposta de erro ao retorno de doGet/doPut (sem transferência).
 func fail(h wire.Header, p []byte) (wire.Header, []byte, func()) { return h, p, nil }
 
-// xferConfig devolve a configuração de transferência com o hook de progresso
-// (dashboard) desta transferência, sem alterar a configuração compartilhada.
+// Copia a config por transferencia: o hook do dashboard e diferente em cada
+// uma e a config compartilhada nao pode ser alterada com GETs concorrentes.
 func (s *Server) xferConfig(name string, ids xfer.IDs) xfer.Config {
 	cfg := s.cfg.Xfer
 	if s.cfg.Progress != nil {
@@ -322,11 +313,11 @@ func (s *Server) xferConfig(name string, ids xfer.IDs) xfer.Config {
 }
 
 func statsAttrs(st xfer.Stats) []any {
-	a := []any{"bytes", st.Bytes, "duração", st.Duration.Round(time.Millisecond),
-		"blocos", st.Blocks, "data_enviados", st.DataSent, "retransmissões", st.Retransmissions,
+	a := []any{"bytes", st.Bytes, "duracao", st.Duration.Round(time.Millisecond),
+		"blocos", st.Blocks, "data_enviados", st.DataSent, "retransmissoes", st.Retransmissions,
 		"duplicatas", st.Duplicates, "corrompidos", st.Corrupt}
 	if st.RTTSamples > 0 {
-		a = append(a, "rtt_médio", st.RTTAvg.Round(time.Microsecond))
+		a = append(a, "rtt_medio", st.RTTAvg.Round(time.Microsecond))
 	}
 	return a
 }

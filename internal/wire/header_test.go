@@ -11,7 +11,6 @@ import (
 	"testing"
 )
 
-// allTypes lista os tipos válidos em ordem determinística.
 func allTypes() []MsgType {
 	var ts []MsgType
 	for t := 0; t <= 0xff; t++ {
@@ -22,8 +21,6 @@ func allTypes() []MsgType {
 	return ts
 }
 
-// normalized retorna h com os campos que Encode preenche ajustados, para
-// comparação com o resultado de Decode.
 func normalized(h Header, payload []byte, checksum uint32) Header {
 	h.Magic = Magic
 	h.Version = Version
@@ -43,8 +40,8 @@ func mustEncode(t testing.TB, h Header, payload []byte) []byte {
 	return buf[:n]
 }
 
-// rawDatagram monta um datagrama sem as validações de Encode, com CRC
-// correto, para testar rejeições que ocorrem depois da verificação do CRC.
+// Pula as validacoes de Encode mas calcula o CRC certo, para exercitar as
+// rejeicoes que so acontecem depois da checagem do CRC.
 func rawDatagram(magic uint32, version uint8, typ uint8, flags uint16, payloadLen, headerLen uint16, payload []byte) []byte {
 	b := make([]byte, HeaderLen+len(payload))
 	be := binary.BigEndian
@@ -61,11 +58,11 @@ func rawDatagram(magic uint32, version uint8, typ uint8, flags uint16, payloadLe
 
 func TestLayoutConstants(t *testing.T) {
 	if HeaderLen != 44 || MaxDatagram != 1200 || MaxPayload != 1156 {
-		t.Fatalf("constantes divergem da especificação: header=%d datagram=%d payload=%d",
+		t.Fatalf("constantes divergem da especificacao: header=%d datagram=%d payload=%d",
 			HeaderLen, MaxDatagram, MaxPayload)
 	}
 	if offChecksum+4 != HeaderLen {
-		t.Fatalf("checksum deve terminar no fim do cabeçalho")
+		t.Fatalf("checksum deve terminar no fim do cabecalho")
 	}
 }
 
@@ -96,7 +93,7 @@ func TestRoundTrip(t *testing.T) {
 			}
 			want := normalized(h, payload, got.Checksum)
 			if got != want {
-				t.Fatalf("%v/%d: cabeçalho\n got %+v\nwant %+v", typ, size, got, want)
+				t.Fatalf("%v/%d: cabecalho\n got %+v\nwant %+v", typ, size, got, want)
 			}
 			if !bytes.Equal(gotPayload, payload) {
 				t.Fatalf("%v/%d: payload diferente", typ, size)
@@ -105,8 +102,8 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
-// TestGoldenVector fixa a codificação byte a byte. O mesmo vetor está em
-// docs/protocolo.md e serve para conferir capturas no Wireshark.
+// Mesmo vetor de docs/protocolo.md: se este teste quebrar, o documento e o
+// dissector do Wireshark tambem ficaram desatualizados.
 func TestGoldenVector(t *testing.T) {
 	h := Header{
 		Type:       TypeData,
@@ -144,7 +141,7 @@ func TestEveryBitFlipDetected(t *testing.T) {
 		c := bytes.Clone(dg)
 		c[i/8] ^= 1 << (i % 8)
 		if _, _, err := Decode(c); err == nil {
-			t.Fatalf("inversão do bit %d (byte %d) não detectada", i, i/8)
+			t.Fatalf("inversao do bit %d (byte %d) nao detectada", i, i/8)
 		}
 	}
 }
@@ -175,11 +172,11 @@ func TestDecodeRejections(t *testing.T) {
 	}{
 		{"vazio", nil, ErrShort},
 		{"magic", rawDatagram(0xdeadbeef, Version, valid, 0, 0, HeaderLen, nil), ErrBadMagic},
-		{"versão", rawDatagram(Magic, 2, valid, 0, 0, HeaderLen, nil), ErrVersion},
+		{"versao", rawDatagram(Magic, 2, valid, 0, 0, HeaderLen, nil), ErrVersion},
 		{"header length", rawDatagram(Magic, Version, valid, 0, 0, 40, nil), ErrLength},
 		{"payload length maior que o restante", rawDatagram(Magic, Version, valid, 0, 10, HeaderLen, []byte("abc")), ErrLength},
-		{"bytes extras após o payload", rawDatagram(Magic, Version, valid, 0, 1, HeaderLen, []byte("abc")), ErrLength},
-		{"payload acima do máximo", rawDatagram(Magic, Version, valid, 0, MaxPayload+1, HeaderLen, big), ErrLength},
+		{"bytes extras apos o payload", rawDatagram(Magic, Version, valid, 0, 1, HeaderLen, []byte("abc")), ErrLength},
+		{"payload acima do maximo", rawDatagram(Magic, Version, valid, 0, MaxPayload+1, HeaderLen, big), ErrLength},
 		{"flags", rawDatagram(Magic, Version, valid, 1, 0, HeaderLen, nil), ErrFlags},
 		{"tipo zero", rawDatagram(Magic, Version, 0, 0, 0, HeaderLen, nil), ErrType},
 		{"tipo desconhecido", rawDatagram(Magic, Version, 0xff, 0, 0, HeaderLen, nil), ErrType},
@@ -208,7 +205,7 @@ func TestEncodeRejections(t *testing.T) {
 		t.Fatalf("payload grande: %v", err)
 	}
 	if _, err := Encode(buf, Header{Type: 0}, nil); !errors.Is(err, ErrType) {
-		t.Fatalf("tipo inválido: %v", err)
+		t.Fatalf("tipo invalido: %v", err)
 	}
 	if _, err := Encode(buf, Header{Type: TypeData, Flags: 0x8000}, nil); !errors.Is(err, ErrFlags) {
 		t.Fatalf("flags: %v", err)
@@ -218,8 +215,6 @@ func TestEncodeRejections(t *testing.T) {
 	}
 }
 
-// TestEncodeInPlace verifica o uso sem cópia: payload montado diretamente
-// em dst[HeaderLen:].
 func TestEncodeInPlace(t *testing.T) {
 	buf := make([]byte, MaxDatagram)
 	payload := buf[HeaderLen : HeaderLen+5]
@@ -237,8 +232,7 @@ func TestEncodeInPlace(t *testing.T) {
 	}
 }
 
-// TestDecodedPayloadCapacity garante que append no payload retornado não
-// sobrescreve memória além do datagrama.
+// cap == len impede que um append no payload sobrescreva o buffer de leitura.
 func TestDecodedPayloadCapacity(t *testing.T) {
 	dg := mustEncode(t, Header{Type: TypeData}, []byte("abc"))
 	_, p, err := Decode(dg)
@@ -261,7 +255,7 @@ func TestMsgTypeString(t *testing.T) {
 	for _, typ := range allTypes() {
 		s := typ.String()
 		if strings.HasPrefix(s, "UNKNOWN") || seen[s] {
-			t.Fatalf("nome inválido ou repetido: %v", s)
+			t.Fatalf("nome invalido ou repetido: %v", s)
 		}
 		seen[s] = true
 	}
@@ -281,14 +275,15 @@ func FuzzDecode(f *testing.F) {
 		if err != nil {
 			return
 		}
-		// Todo datagrama aceito deve ser reproduzido exatamente pelo encoder.
+		// Se o decoder aceita, o encoder tem que reproduzir os mesmos bytes;
+		// caso contrario existe mais de uma codificacao valida para o mesmo cabecalho.
 		buf := make([]byte, MaxDatagram)
 		n, err := Encode(buf, h, payload)
 		if err != nil {
-			t.Fatalf("datagrama aceito não pode ser recodificado: %v", err)
+			t.Fatalf("datagrama aceito nao pode ser recodificado: %v", err)
 		}
 		if !bytes.Equal(buf[:n], data) {
-			t.Fatalf("recodificação diverge\n got %x\nwant %x", buf[:n], data)
+			t.Fatalf("recodificacao diverge\n got %x\nwant %x", buf[:n], data)
 		}
 	})
 }

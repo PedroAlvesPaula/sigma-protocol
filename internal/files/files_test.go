@@ -60,7 +60,7 @@ func TestNumBlocksAndRange(t *testing.T) {
 	for i := range NumBlocks(size) {
 		off, n := BlockRange(i, size)
 		if off != total {
-			t.Fatalf("bloco %d começa em %d, esperado %d", i, off, total)
+			t.Fatalf("bloco %d comeca em %d, esperado %d", i, off, total)
 		}
 		total += int64(n)
 	}
@@ -68,12 +68,12 @@ func TestNumBlocksAndRange(t *testing.T) {
 		t.Fatalf("blocos cobrem %d de %d bytes", total, size)
 	}
 	if _, n := BlockRange(NumBlocks(size), size); n != 0 {
-		t.Fatalf("bloco além do fim com %d bytes", n)
+		t.Fatalf("bloco alem do fim com %d bytes", n)
 	}
 }
 
 func TestValidateName(t *testing.T) {
-	ok := []string{"teste.bin", "relatório final.pdf", "a", strings.Repeat("x", MaxNameLen)}
+	ok := []string{"teste.bin", "relat\u00f3rio final.pdf", "a", strings.Repeat("x", MaxNameLen)}
 	bad := []string{"", ".", "..", "../etc/passwd", "a/b", `a\b`, "/abs", ".oculto",
 		".sigma-tmp-1", "a\x00b", "a\nb", "\xff", strings.Repeat("x", MaxNameLen+1)}
 	for _, n := range ok {
@@ -120,26 +120,26 @@ func TestCatalogListAndOpen(t *testing.T) {
 		t.Fatalf("inexistente: %v", err)
 	}
 	if _, _, err := c.Open("sub"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("diretório: %v", err)
+		t.Fatalf("diretorio: %v", err)
 	}
 	if _, _, err := c.Open("../x"); !errors.Is(err, ErrInvalidName) {
 		t.Fatalf("traversal: %v", err)
 	}
 }
 
-// Um link simbólico que aponta para fora do diretório não pode ser lido.
+// Link simbolico para fora do diretorio nao pode ser lido.
 func TestCatalogSymlinkEscape(t *testing.T) {
 	outside := t.TempDir()
 	secret := filepath.Join(outside, "segredo")
 	os.WriteFile(secret, []byte("senha"), 0o644)
 	dir := t.TempDir()
 	if err := os.Symlink(secret, filepath.Join(dir, "fuga")); err != nil {
-		t.Skip("symlink indisponível:", err)
+		t.Skip("symlink indisponivel:", err)
 	}
 	c := openCat(t, dir)
 	if f, _, err := c.Open("fuga"); err == nil {
 		f.Close()
-		t.Fatal("link para fora do diretório foi aberto")
+		t.Fatal("link para fora do diretorio foi aberto")
 	}
 }
 
@@ -157,15 +157,15 @@ func TestHashCache(t *testing.T) {
 	if h2, _ := HashFile(path); h2 != h1 {
 		t.Fatal("HashFile diverge de Catalog.Hash")
 	}
-	// Conteúdo alterado (tamanho diferente) invalida o cache.
+	// Conteudo alterado (tamanho diferente) invalida o cache.
 	os.WriteFile(path, data[:5000], 0o644)
 	if h3, _ := c.Hash("f"); h3 != sha256.Sum256(data[:5000]) {
-		t.Fatal("cache não foi invalidado")
+		t.Fatal("cache nao foi invalidado")
 	}
 }
 
-// Transfere arquivos de vários tamanhos bloco a bloco, como o transporte fará:
-// ReadAt no emissor, Write em ordem no receptor.
+// Bloco a bloco como o transporte faz: ReadAt no emissor, Write em ordem no
+// receptor. Os tamanhos cobrem vazio, menor que um bloco e borda de bloco.
 func TestSinkRoundTrip(t *testing.T) {
 	for _, size := range []int{0, 1, BlockSize, BlockSize + 1, 5 << 20} {
 		src := t.TempDir()
@@ -212,7 +212,7 @@ func TestSinkRoundTrip(t *testing.T) {
 		}
 		out, _ := os.ReadFile(filepath.Join(dst, "arq.bin"))
 		if !bytes.Equal(out, data) {
-			t.Fatalf("%d bytes: conteúdo diferente", size)
+			t.Fatalf("%d bytes: conteudo diferente", size)
 		}
 		if names := dirNames(t, dst); len(names) != 1 {
 			t.Fatalf("sobras no destino: %v", names)
@@ -223,7 +223,7 @@ func TestSinkRoundTrip(t *testing.T) {
 func TestSinkHashMismatchLeavesNothing(t *testing.T) {
 	dir := t.TempDir()
 	c := openCat(t, dir)
-	data := []byte("conteúdo")
+	data := []byte("conteudo")
 	wrong := sha256.Sum256([]byte("outro"))
 	s, err := c.NewSink("x", int64(len(data)), wrong)
 	if err != nil {
@@ -238,7 +238,7 @@ func TestSinkHashMismatchLeavesNothing(t *testing.T) {
 	if names := dirNames(t, dir); len(names) != 0 {
 		t.Fatalf("arquivos restantes: %v", names)
 	}
-	s.Abort() // após Commit não faz nada
+	s.Abort() // apos Commit nao faz nada
 }
 
 func TestSinkSizeChecks(t *testing.T) {
@@ -246,7 +246,7 @@ func TestSinkSizeChecks(t *testing.T) {
 	c := openCat(t, dir)
 	s, _ := c.NewSink("x", 3, [32]byte{})
 	if _, err := s.Write([]byte("abcd")); !errors.Is(err, ErrSizeMismatch) {
-		t.Fatalf("escrita além do tamanho: %v", err)
+		t.Fatalf("escrita alem do tamanho: %v", err)
 	}
 	s.Write([]byte("ab"))
 	if err := s.Commit(); !errors.Is(err, ErrSizeMismatch) {
@@ -268,7 +268,7 @@ func TestSinkNoOverwrite(t *testing.T) {
 		t.Fatalf("esperado ErrExists, obtido %v", err)
 	}
 
-	// Arquivo criado durante a transferência também não é sobrescrito.
+	// Arquivo criado durante a transferencia tambem nao e sobrescrito.
 	data := []byte("novo")
 	s, err := c.NewSink("y", int64(len(data)), sha256.Sum256(data))
 	if err != nil {
@@ -300,12 +300,12 @@ func TestUnmarshalMetaRejects(t *testing.T) {
 		}
 	}
 	// O maior nome permitido ainda cabe em um datagrama.
-	for _, name := range []string{strings.Repeat("é", MaxNameLen/2), strings.Repeat("<", MaxNameLen),
+	for _, name := range []string{strings.Repeat("\u00e9", MaxNameLen/2), strings.Repeat("<", MaxNameLen),
 		strings.Repeat(`"`, MaxNameLen)} {
 		m := NewMeta(name, MaxFileSize, [32]byte{})
 		b, err := m.Marshal()
 		if err != nil {
-			t.Fatalf("META máximo: %v", err)
+			t.Fatalf("META maximo: %v", err)
 		}
 		if got, err := UnmarshalMeta(b); err != nil || got != m {
 			t.Fatalf("round-trip de %q: %v", name[:3], err)

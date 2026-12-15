@@ -13,23 +13,16 @@ import (
 	"github.com/PedroAlvesPaula/sigma-protocol/internal/wire"
 )
 
-// blockState guarda o estado de um bloco em trânsito (enviado, ainda não
-// confirmado).
 type blockState struct {
-	sentAt    time.Time // instante do último envio (para amostrar RTT e calcular o prazo)
-	deadline  time.Time // quando retransmitir
-	retries   int       // retransmissões já feitas
-	resent    bool      // já foi retransmitido ao menos uma vez (regra de Karn)
+	sentAt   time.Time // ultimo envio
+	deadline time.Time
+	retries  int  // conta para o backoff
+	resent   bool // regra de Karn: nao amostra RTT deste bloco
 }
 
-// Send envia os size bytes de src como a transferência ids para peer, usando
-// Selective Repeat: mantém até min(janela local, janela anunciada) blocos em
-// trânsito, retransmite por timeout apenas os blocos vencidos e desliza a base
-// conforme os ACKs chegam. Retorna quando o receptor confirma o FIN (FIN_ACK),
-// quando o receptor envia ERROR (*proto.RemoteError) ou em timeout/cancelamento.
-//
-// Um único laço de eventos é dono de toda a janela; uma goroutine separada só
-// lê o socket e entrega os ACKs por canal. Não há goroutine por bloco.
+// Um unico laco de eventos e dono de toda a janela, entao nao ha locks; a
+// goroutine leitora so repassa datagramas. Goroutine/timer por bloco foi
+// evitado porque com janela grande vira muita sincronizacao por pouco ganho.
 func Send(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs,
 	src io.ReaderAt, size int64, cfg Config) (Stats, error) {
 
@@ -39,7 +32,6 @@ func Send(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs,
 	rtt := &rttAccumulator{}
 	start := time.Now()
 
-	// Goroutine leitora: lê o socket e entrega ACK/FIN_ACK/ERROR por `in`.
 	in := make(chan inbound, 256)
 	stop := make(chan struct{})
 	done := make(chan struct{})
@@ -48,15 +40,14 @@ func Send(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs,
 		readLoop(conn, ids, in, stop, &st.Corrupt)
 	}()
 	defer func() {
-		close(stop)                       // a leitora termina em até readPoll
-		<-done                            // garante o fim da leitora antes de ler st.Corrupt
-		conn.SetReadDeadline(time.Time{}) // restaura
+		close(stop) // a leitora termina em ate readPoll
+		<-done      // st.Corrupt so pode ser lido depois disso
+		conn.SetReadDeadline(time.Time{})
 	}()
 
 	block := make([]byte, files.BlockSize)
 	out := make([]byte, wire.MaxDatagram)
 
-	// sendBlock lê o bloco seq do arquivo e o envia como DATA.
 	sendBlock := func(seq uint32) error {
 		off, k := files.BlockRange(seq, size)
 		if k > 0 {
@@ -79,23 +70,25 @@ func Send(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs,
 	rto := newRTO(cfg.RTO)
 	inflight := make(map[uint32]*blockState)
 	var sendBase, nextSeq uint32
-	// Começa conservador: envia 1 bloco e aprende a janela real do receptor pelo
-	// primeiro ACK (cada ACK traz o espaço livre do buffer do par). Assim o
-	// emissor nunca ultrapassa a capacidade do receptor — importante quando a
-	// janela local é maior que a do par (ex.: servidor W=32, cliente W=1), em que
-	// enviar demais encheria de blocos que o receptor descarta sem ACK.
+	// Comeca com 1 e aprende a janela real no primeiro ACK. Se a janela local
+	// for maior que a do par (ex.: servidor W=32, cliente W=1), mandar tudo de
+	// uma vez encheria o receptor de blocos descartados sem ACK, e cada um
+	// viraria retransmissao.
 	peerWindow := uint32(1)
+	// Maior janela ja anunciada, ou seja, o tamanho do buffer do receptor. Como
+	// sendBase <= rcvBase, nunca passar de sendBase+peerMax garante que nada cai
+	// fora da janela do receptor, mesmo se um ACK antigo chegar atrasado com
+	// uma janela desatualizada.
+	peerMax := uint32(1)
 	lastProgress := time.Now()
 
-	// effWindow é a janela efetiva: a menor entre a local e a anunciada,
-	// com no mínimo 1 (sonda de janela zero).
 	effWindow := func() uint32 {
 		w := uint32(cfg.Window)
 		if peerWindow < w {
 			w = peerWindow
 		}
 		if w == 0 {
-			w = 1 // sonda: mantém um bloco em trânsito mesmo com janela anunciada 0
+			w = 1 // sonda: sem isso, janela 0 travaria para sempre (nenhum ACK novo chegaria)
 		}
 		return w
 	}
@@ -103,9 +96,8 @@ func Send(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs,
 	ticker := time.NewTicker(tickInterval)
 	defer ticker.Stop()
 
-	// emit publica uma amostra do estado atual para o dashboard (se configurado).
-	// Roda no goroutine do emissor, então lê só o estado deste goroutine; st.Corrupt
-	// é escrito pela leitora e por isso fica de fora das amostras ao vivo.
+	// st.Corrupt fica fora da amostra ao vivo: e escrito pela goroutine
+	// leitora e ler aqui seria corrida de dados.
 	emit := func(finished bool) {
 		if cfg.OnProgress == nil {
 			return
@@ -133,10 +125,13 @@ func Send(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs,
 	}
 	emit(false)
 
-	// Fase de dados.
 	for sendBase < total {
-		// Envia enquanto houver espaço na janela.
-		for nextSeq < total && nextSeq < sendBase+effWindow() {
+		// A janela anunciada limita os blocos sem ACK, nao a distancia ate
+		// sendBase: ela ja desconta o que o receptor guardou fora de ordem, e
+		// medir a partir de sendBase contaria esses blocos duas vezes. Com dois
+		// buracos na mesma janela o emissor ficava parado ate o segundo ser
+		// retransmitido, o que derrubava o throughput com perda.
+		for nextSeq < total && uint32(len(inflight)) < effWindow() && nextSeq-sendBase < peerMax {
 			if err := sendBlock(nextSeq); err != nil {
 				return st, err
 			}
@@ -150,13 +145,16 @@ func Send(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs,
 			switch m.h.Type {
 			case wire.TypeAck:
 				peerWindow = m.h.Window
+				peerMax = max(peerMax, peerWindow)
 				seq := m.h.Ack
 				bs, ok := inflight[seq]
 				if !ok {
-					break // ACK fora da janela ou duplicado: só serviu para atualizar peerWindow
+					break // ACK velho ou duplicado: so serviu para atualizar peerWindow
 				}
-				if !bs.resent { // regra de Karn: só amostra blocos nunca retransmitidos
-					rtt.add(time.Since(bs.sentAt))
+				if !bs.resent {
+					sample := time.Since(bs.sentAt)
+					rtt.add(sample)
+					rto.Sample(sample)
 				}
 				delete(inflight, seq)
 				st.AcksReceived++
@@ -187,7 +185,6 @@ func Send(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs,
 		}
 	}
 
-	// Fase de encerramento: FIN com retransmissão até FIN_ACK.
 	err := sendFin(ctx, conn, peer, ids, total, in, out, rto, cfg)
 	rtt.fill(&st)
 	st.Duration = time.Since(start)
@@ -195,9 +192,6 @@ func Send(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs,
 	return st, err
 }
 
-// retransmitExpired reenvia os blocos cujo prazo venceu até now, aplicando
-// backoff exponencial por bloco. Desiste (ErrTimeout) se um bloco exceder
-// MaxRetries.
 func retransmitExpired(now time.Time, inflight map[uint32]*blockState, rto *rtoEstimator,
 	maxRetries int, sendBlock func(uint32) error, st *Stats) error {
 	for seq, bs := range inflight {
@@ -205,7 +199,7 @@ func retransmitExpired(now time.Time, inflight map[uint32]*blockState, rto *rtoE
 			continue
 		}
 		if bs.retries >= maxRetries {
-			return fmt.Errorf("%w: bloco %d sem ACK após %d retransmissões", ErrTimeout, seq, maxRetries)
+			return fmt.Errorf("%w: bloco %d sem ACK apos %d retransmissoes", ErrTimeout, seq, maxRetries)
 		}
 		if err := sendBlock(seq); err != nil {
 			return err
@@ -219,8 +213,8 @@ func retransmitExpired(now time.Time, inflight map[uint32]*blockState, rto *rtoE
 	return nil
 }
 
-// sendFin envia FIN (Seq = total de blocos) e espera o FIN_ACK correspondente,
-// retransmitindo por timeout. Um ERROR do par é devolvido como *proto.RemoteError.
+// O receptor confere o SHA-256 ao receber o FIN, entao a resposta pode ser
+// ERROR em vez de FIN_ACK; por isso o FIN e um passo separado do fluxo de dados.
 func sendFin(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs, total uint32,
 	in <-chan inbound, out []byte, rto *rtoEstimator, cfg Config) error {
 
@@ -245,7 +239,7 @@ func sendFin(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs, total
 					timer.Stop()
 					return nil
 				}
-				continue // ACK atrasado etc.: ignora e continua esperando
+				continue // ACK atrasado: ignora
 			case <-timer.C:
 			case <-ctx.Done():
 				timer.Stop()
@@ -254,5 +248,5 @@ func sendFin(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs, total
 			break // timeout: retransmite o FIN
 		}
 	}
-	return fmt.Errorf("%w: FIN sem confirmação após %d retransmissões", ErrTimeout, cfg.MaxRetries)
+	return fmt.Errorf("%w: FIN sem confirmacao apos %d retransmissoes", ErrTimeout, cfg.MaxRetries)
 }

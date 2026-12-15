@@ -3,217 +3,212 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sigma — Dashboard</title>
+<title>Sigma - dashboard</title>
 <style>
-  :root {
-    --bg: #0e1117; --panel: #161b22; --border: #2a313c; --muted: #8b949e;
-    --fg: #e6edf3; --accent: #3fb950; --warn: #d29922; --bad: #f85149; --blue: #58a6ff;
+  :root { --fg: #1f2328; --muted: #6e7781; --line: #d0d7de; --bar: #1f2328; --bad: #b42318; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #e6e6e6; --muted: #8b949e; --line: #30363d; --bar: #e6e6e6; --bad: #f47067; }
+    body { background: #111; }
   }
-  * { box-sizing: border-box; }
   body {
-    margin: 0; background: var(--bg); color: var(--fg);
-    font: 14px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-    padding: 20px; max-width: 1000px; margin: 0 auto;
+    margin: 32px auto; max-width: 760px; padding: 0 16px; color: var(--fg);
+    font: 15px/1.5 system-ui, sans-serif;
   }
-  header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
-  h1 { font-size: 20px; margin: 0; }
-  .sub { color: var(--muted); font-size: 13px; }
-  .badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: var(--border); color: var(--fg); }
-  .badge.live { background: rgba(63,185,80,.18); color: var(--accent); }
-  .badge.done { background: rgba(88,166,255,.18); color: var(--blue); }
-  .badge.stale { background: rgba(210,153,34,.18); color: var(--warn); }
+  header { display: flex; justify-content: space-between; align-items: baseline;
+           border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+  h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  h2 { font-size: 15px; margin: 32px 0 8px; font-weight: 600; }
+  .muted { color: var(--muted); }
+  .num { font-variant-numeric: tabular-nums; }
+  .bad { color: var(--bad); }
 
-  .fileline { margin: 14px 0 6px; font-size: 15px; }
-  .fileline b { font-weight: 600; }
-  .fileline .muted { color: var(--muted); }
+  .file { display: flex; justify-content: space-between; align-items: baseline; margin: 20px 0 6px; }
+  .file b { font-weight: 600; }
+  .progress { height: 6px; background: var(--line); }
+  .progress div { height: 100%; width: 0; background: var(--bar); }
+  .progress-info { display: flex; justify-content: space-between; font-size: 13px; margin-top: 4px; }
 
-  .progress { height: 10px; background: var(--border); border-radius: 6px; overflow: hidden; margin: 8px 0 18px; }
-  .progress > div { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { padding: 6px 0; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+  th { text-align: left; font-weight: 500; font-size: 13px; color: var(--muted); }
+  #metrics { margin-top: 20px; }
+  #metrics td:first-child { width: 160px; color: var(--muted); }
+  #metrics td:nth-child(2) { width: 160px; }
+  #metrics td:last-child { font-size: 13px; color: var(--muted); }
+  #hist td, #hist th { text-align: right; padding-left: 12px; }
+  #hist td:first-child, #hist th:first-child { text-align: left; padding-left: 0; }
 
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
-  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
-  .card .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
-  .card .value { font-size: 26px; font-weight: 600; margin-top: 4px; }
-  .card .value small { font-size: 14px; color: var(--muted); font-weight: 400; }
-  .card .foot { color: var(--muted); font-size: 12px; margin-top: 6px; min-height: 1.2em; }
-  .card.bad .value { color: var(--bad); }
-
-  canvas { width: 100%; height: 48px; display: block; margin-top: 8px; }
-
-  h2 { font-size: 14px; color: var(--muted); margin: 26px 0 8px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-  th:first-child, td:first-child { text-align: left; }
-  th { color: var(--muted); font-weight: 600; }
-  .empty { color: var(--muted); padding: 20px 0; }
-  code { background: var(--border); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  canvas { width: 100%; height: 80px; display: block; margin-top: 16px; }
 </style>
 </head>
 <body>
   <header>
-    <h1>Sigma · Dashboard</h1>
-    <span class="sub" id="role"></span>
-    <span class="badge" id="state">aguardando…</span>
+    <h1>Sigma</h1>
+    <span class="muted" id="role"></span>
   </header>
 
-  <div id="live" style="display:none">
-    <div class="fileline">
-      <b id="file">—</b>
-      <span class="muted" id="meta"></span>
+  <p id="idle" class="muted">
+    Nenhuma transfer&ecirc;ncia ainda. Rode um <code>get</code> ou <code>put</code>;
+    a p&aacute;gina atualiza sozinha.
+  </p>
+
+  <section id="live" hidden>
+    <div class="file">
+      <b id="file"></b>
+      <span id="state" class="muted"></span>
     </div>
     <div class="progress"><div id="bar"></div></div>
-
-    <div class="grid">
-      <div class="card">
-        <div class="label">Throughput</div>
-        <div class="value"><span id="thr">0</span> <small>Mbit/s</small></div>
-        <div class="foot" id="thrfoot"></div>
-        <canvas id="thrChart" width="300" height="48"></canvas>
-      </div>
-      <div class="card">
-        <div class="label">RTT</div>
-        <div class="value"><span id="rtt">—</span> <small>ms</small></div>
-        <div class="foot" id="rttfoot"></div>
-      </div>
-      <div class="card">
-        <div class="label">Janela atual</div>
-        <div class="value"><span id="win">0</span> <small>blocos</small></div>
-        <div class="foot" id="winfoot"></div>
-        <canvas id="winChart" width="300" height="48"></canvas>
-      </div>
-      <div class="card" id="retransCard">
-        <div class="label">Retransmissões</div>
-        <div class="value" id="retrans">0</div>
-        <div class="foot" id="retransfoot"></div>
-      </div>
-      <div class="card" id="lossCard">
-        <div class="label">Perdas</div>
-        <div class="value" id="loss">0</div>
-        <div class="foot" id="lossfoot"></div>
-      </div>
+    <div class="progress-info muted num">
+      <span id="pct"></span>
+      <span id="size"></span>
     </div>
-  </div>
 
-  <div id="idle" class="empty">Nenhuma transferência ainda. Inicie um <code>get</code>/<code>put</code> e esta página se atualiza sozinha.</div>
+    <table id="metrics" class="num">
+      <tr><td>Throughput</td><td id="thr"></td><td id="thrNote"></td></tr>
+      <tr><td>RTT</td><td id="rtt"></td><td id="rttNote"></td></tr>
+      <tr><td>Janela</td><td id="win"></td><td id="winNote"></td></tr>
+      <tr id="retxRow"><td>Retransmiss&otilde;es</td><td id="retx"></td><td id="retxNote"></td></tr>
+      <tr><td id="lossLabel">Perdas</td><td id="loss"></td><td id="lossNote"></td></tr>
+    </table>
 
-  <h2>Histórico</h2>
-  <table id="hist">
+    <canvas id="chart"></canvas>
+    <div class="muted" style="font-size: 13px">Throughput nos &uacute;ltimos 60 s</div>
+  </section>
+
+  <h2>Hist&oacute;rico</h2>
+  <table id="hist" class="num">
     <thead><tr>
-      <th>Arquivo</th><th>Papel</th><th>MiB</th><th>Thr (Mbit/s)</th>
-      <th>RTT méd (ms)</th><th>Retx</th><th>Dup/Corrompidos</th>
+      <th>Arquivo</th><th>Papel</th><th>MiB</th><th>Mbit/s</th><th>RTT (ms)</th><th>Retx</th><th>Dup + corr.</th>
     </tr></thead>
-    <tbody><tr><td colspan="7" class="empty">—</td></tr></tbody>
+    <tbody></tbody>
   </table>
+  <p id="histEmpty" class="muted">Nada conclu&iacute;do ainda.</p>
 
 <script>
-const thrHist = [], winHist = [], MAXPTS = 120;
+// 500 ms de intervalo: 120 pontos cobrem o ultimo minuto.
+const POINTS = 120;
+const thrHist = [];
+const $ = id => document.getElementById(id);
 
-function fmt(n, d = 2) { return (n ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d }); }
-function mib(bytes) { return bytes / (1024 * 1024); }
+const num = (n, d = 1) => (n ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const mib = b => b / (1024 * 1024);
 
-function spark(canvas, data, color) {
+// O nome do arquivo vem do cliente; nao pode virar HTML.
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+function drawChart(canvas, data) {
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth, h = canvas.clientHeight;
   canvas.width = w * dpr; canvas.height = h * dpr;
   const ctx = canvas.getContext('2d');
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, w, h);
+  const css = getComputedStyle(document.documentElement);
+
+  ctx.strokeStyle = css.getPropertyValue('--line');
+  ctx.beginPath(); ctx.moveTo(0, h - 0.5); ctx.lineTo(w, h - 0.5); ctx.stroke();
   if (data.length < 2) return;
-  const max = Math.max(...data, 1e-9);
+
+  const max = Math.max(...data) || 1;
   ctx.beginPath();
   data.forEach((v, i) => {
-    const x = (i / (MAXPTS - 1)) * w;
-    const y = h - (v / max) * (h - 4) - 2;
+    const x = (i / (POINTS - 1)) * w;
+    const y = h - 2 - (v / max) * (h - 16);
     i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
   });
-  ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke();
-  ctx.lineTo((Math.min(data.length, MAXPTS) - 1) / (MAXPTS - 1) * w, h);
-  ctx.lineTo(0, h); ctx.closePath();
-  ctx.fillStyle = color + '22'; ctx.fill();
+  ctx.strokeStyle = css.getPropertyValue('--fg');
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = css.getPropertyValue('--muted');
+  ctx.font = '12px system-ui, sans-serif';
+  ctx.fillText('max ' + num(max) + ' Mbit/s', 0, 12);
 }
 
-function setState(el, cls, text) { el.className = 'badge ' + cls; el.textContent = text; }
+function render(c) {
+  const sender = c.role === 'emissor';
 
-async function tick() {
-  let d;
-  try { d = await (await fetch('/api/stats', { cache: 'no-store' })).json(); }
-  catch (e) { setState(state, 'stale', 'sem conexão'); return; }
+  $('file').textContent = c.file || '(sem nome)';
+  if (c.finished) $('state').textContent = 'finalizada';
+  else if (c.age_ms > 2000) $('state').textContent = 'parada (' + Math.floor(c.age_ms / 1000) + ' s sem dados)';
+  else $('state').textContent = 'em andamento, ' + c.role;
 
-  role.textContent = d.role ? '(' + d.role + ')' : '';
+  $('bar').style.width = c.progress_pct + '%';
+  $('pct').textContent = num(c.progress_pct) + '%  (' + c.done + ' de ' + c.blocks + ' blocos)';
+  $('size').textContent = num(mib(c.bytes) * c.progress_pct / 100) + ' de ' + num(mib(c.bytes)) + ' MiB em ' + num(c.elapsed_s) + ' s';
 
-  const c = d.current && d.current[0];
-  if (!c) { setState(state, '', 'aguardando…'); return; }
-
-  document.getElementById('idle').style.display = 'none';
-  document.getElementById('live').style.display = 'block';
-
-  const isSender = c.role === 'emissor';
-  if (c.finished) setState(state, 'done', 'concluída');
-  else if (c.age_ms > 2000) setState(state, 'stale', 'parada ' + (c.age_ms / 1000 | 0) + 's');
-  else setState(state, 'live', 'ao vivo · ' + c.role);
-
-  file.textContent = c.file || '(arquivo)';
-  meta.textContent = `${fmt(mib(c.bytes), 1)} MiB · ${c.done}/${c.blocks} blocos · ${fmt(c.elapsed_s, 1)} s · transfer ${c.transfer}`;
-  bar.style.width = c.progress_pct + '%';
-
-  thr.textContent = fmt(c.throughput_mbps);
-  thrfoot.textContent = `${fmt(mib(c.bytes) * c.progress_pct / 100, 1)} MiB concluídos`;
+  $('thr').textContent = num(c.throughput_mbps, 2) + ' Mbit/s';
+  $('thrNote').textContent = sender ? 'bytes confirmados / tempo' : 'bytes gravados / tempo';
 
   if (c.rtt_samples > 0) {
-    rtt.textContent = fmt(c.rtt_avg_ms, 1);
-    rttfoot.textContent = `mín ${fmt(c.rtt_min_ms, 1)} · máx ${fmt(c.rtt_max_ms, 1)} · ${c.rtt_samples} amostras`;
+    $('rtt').textContent = num(c.rtt_avg_ms) + ' ms';
+    $('rttNote').textContent = 'min ' + num(c.rtt_min_ms) + ', max ' + num(c.rtt_max_ms) + ', ' + c.rtt_samples + ' amostras';
   } else {
-    rtt.textContent = '—';
-    rttfoot.textContent = isSender ? 'sem amostra ainda' : 'medido só pelo emissor';
+    $('rtt').textContent = '-';
+    $('rttNote').textContent = sender ? 'sem amostras ainda' : 'medido no emissor';
   }
 
-  win.textContent = c.window;
-  winfoot.textContent = isSender
-    ? `em trânsito ${c.inflight} · janela do par ${c.peer_window}`
-    : `anunciada ao emissor`;
+  $('win').textContent = c.window + ' blocos';
+  $('winNote').textContent = sender
+    ? c.inflight + ' sem ACK, par anuncia ' + c.peer_window
+    : 'espaco livre anunciado ao emissor';
 
-  const retransCard = document.getElementById('retransCard');
-  if (isSender) {
-    retransCard.style.display = '';
-    retrans.textContent = c.retransmissions;
-    retransfoot.textContent = `${fmt(c.retrans_pct, 2)}% dos ${c.data_sent} DATA · ${c.acks_received} ACKs`;
-  } else {
-    retransCard.style.display = 'none';
+  $('retxRow').hidden = !sender;
+  if (sender) {
+    $('retx').textContent = c.retransmissions;
+    $('retxNote').textContent = num(c.retrans_pct, 2) + '% de ' + c.data_sent + ' DATA, ' + c.acks_received + ' ACKs';
   }
 
-  const lossCard = document.getElementById('lossCard');
-  if (isSender) {
-    lossCard.querySelector('.label').textContent = 'Perda estimada';
-    loss.textContent = fmt(c.retrans_pct, 2) + '%';
-    lossfoot.textContent = 'taxa de retransmissão (proxy de perda)';
-    lossCard.classList.toggle('bad', c.retrans_pct >= 1);
+  // O emissor nao ve a perda diretamente; a taxa de retransmissao e o que
+  // ele consegue observar. O receptor conta o que chegou estragado ou repetido.
+  if (sender) {
+    $('lossLabel').textContent = 'Perda estimada';
+    $('loss').textContent = num(c.retrans_pct, 2) + '%';
+    $('lossNote').textContent = 'pela taxa de retransmissao';
+    $('loss').classList.toggle('bad', c.retrans_pct >= 1);
   } else {
-    lossCard.querySelector('.label').textContent = 'Perdas (recepção)';
-    loss.textContent = c.duplicates + c.corrupt;
-    lossfoot.textContent = `${c.duplicates} dup · ${c.corrupt} corrompidos · ${c.out_of_window} fora da janela`;
-    lossCard.classList.toggle('bad', (c.corrupt + c.out_of_window) > 0);
+    $('lossLabel').textContent = 'Descartes';
+    $('loss').textContent = c.duplicates + c.corrupt + c.out_of_window;
+    $('lossNote').textContent = c.duplicates + ' duplicados, ' + c.corrupt + ' corrompidos, ' + c.out_of_window + ' fora da janela';
+    $('loss').classList.toggle('bad', c.corrupt + c.out_of_window > 0);
   }
 
-  thrHist.push(c.throughput_mbps); if (thrHist.length > MAXPTS) thrHist.shift();
-  winHist.push(c.window);          if (winHist.length > MAXPTS) winHist.shift();
-  spark(document.getElementById('thrChart'), thrHist, '#3fb950');
-  spark(document.getElementById('winChart'), winHist, '#58a6ff');
-
-  renderHistory(d.history || []);
+  thrHist.push(c.throughput_mbps);
+  if (thrHist.length > POINTS) thrHist.shift();
+  drawChart($('chart'), thrHist);
 }
 
 function renderHistory(hist) {
-  const tb = document.querySelector('#hist tbody');
-  if (!hist.length) { tb.innerHTML = '<tr><td colspan="7" class="empty">—</td></tr>'; return; }
-  tb.innerHTML = hist.map(h => `<tr>
-    <td>${h.file || '—'}</td>
-    <td>${h.role}</td>
-    <td>${fmt(mib(h.bytes), 1)}</td>
-    <td>${fmt(h.throughput_mbps)}</td>
-    <td>${h.rtt_samples ? fmt(h.rtt_avg_ms, 1) : '—'}</td>
-    <td>${h.role === 'emissor' ? h.retransmissions : '—'}</td>
-    <td>${h.role === 'emissor' ? '—' : (h.duplicates + h.corrupt)}</td>
-  </tr>`).join('');
+  $('histEmpty').hidden = hist.length > 0;
+  document.querySelector('#hist tbody').innerHTML = hist.map(h => {
+    const sender = h.role === 'emissor';
+    return '<tr>' +
+      '<td>' + esc(h.file || '-') + '</td>' +
+      '<td>' + h.role + '</td>' +
+      '<td>' + num(mib(h.bytes)) + '</td>' +
+      '<td>' + num(h.throughput_mbps, 2) + '</td>' +
+      '<td>' + (h.rtt_samples ? num(h.rtt_avg_ms) : '-') + '</td>' +
+      '<td>' + (sender ? h.retransmissions : '-') + '</td>' +
+      '<td>' + (sender ? '-' : h.duplicates + h.corrupt) + '</td>' +
+      '</tr>';
+  }).join('');
+}
+
+async function tick() {
+  let d;
+  try {
+    d = await (await fetch('/api/stats', { cache: 'no-store' })).json();
+  } catch {
+    $('role').textContent = 'sem resposta do processo';
+    return;
+  }
+  $('role').textContent = d.role || '';
+
+  const c = d.current && d.current[0];
+  $('idle').hidden = !!c;
+  $('live').hidden = !c;
+  if (c) render(c);
+  renderHistory(d.history || []);
 }
 
 tick();

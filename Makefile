@@ -1,21 +1,8 @@
-# Sigma Protocol — atalhos para build, execução e testes.
-# Rode `make` (ou `make help`) para ver os alvos. Sobrescreva qualquer
-# parâmetro na linha de comando, ex.:
-#   make downloadFile FILE=foto.png
-#   make server BIND=:9000 WINDOW=512
-#   make probe SERVERS=1.2.3.4:9000,127.0.0.1:9000
-
-# ------------------------------------------------------------------ parâmetros
-# Sobrescreva na linha de comando, ex.: make downloadFile FILE=foto.png
-#   PASSWORD  senha (vai para SIGMA_PASSWORD)      DASH     endereço do dashboard (vazio desliga)
-#   BIND      endereço de escuta do servidor       PINGS    PINGs por servidor no probe
-#   SERVER    servidor do cliente (um só)           SIZE     tamanho do arquivo de teste
-#   SERVERS   lista de servidores (mini-CDN)        RTO      timeout de retransmissão (ex.: 200ms)
-#   DIR       diretório de arquivos do servidor     LOSS     simulação de perda (ex.: 0.05)
-#   OUT       destino dos downloads                 DELAY    simulação de atraso (ex.: 50ms)
-#   WINDOW    janela de transmissão (blocos)        CLOUD    IP do servidor na nuvem (GCP)
-#   FILE      nome do arquivo (download/geração)    SSH_USER usuário SSH da VM
-#   SRC       arquivo a enviar (upload)             RESULTS  saída dos CSVs dos cenários
+# Rode `make` para ver os alvos. Parametros podem ser sobrescritos na linha de
+# comando, ex.: make downloadFile FILE=foto.png WINDOW=512
+#
+# LOSS/DELAY usam o simulador embutido nos binarios (-sim-loss/-sim-delay)
+# para os cenarios rodarem sem root, o que tc netem exigiria.
 PASSWORD ?= segredo
 BIND     ?= 127.0.0.1:9000
 SERVER   ?= 127.0.0.1:9000
@@ -35,13 +22,16 @@ CLOUD    ?= 136.66.39.190
 SSH_USER ?= pedroalves
 RESULTS  ?= results
 
-# ------------------------------------------------------------------ internos
-NIX        := nix develop path:. -c
+# Usa o go do PATH; so recorre ao ambiente Nix do projeto se nao houver go
+# instalado. Assim roda em qualquer Linux com Go, com ou sem Nix.
+GO         := $(shell command -v go 2>/dev/null || echo "nix develop path:. -c go")
+# O projeto e Go puro; sem cgo nao precisa de gcc e os binarios saem estaticos.
+export CGO_ENABLED := 0
 SERVER_BIN := bin/sigma-server
 CLIENT_BIN := bin/sigma-client
 export SIGMA_PASSWORD := $(PASSWORD)
 
-# flags opcionais (só entram se o parâmetro foi definido)
+# So passa a flag quando o parametro foi definido, para valer o padrao do binario.
 RTO_FLAG   := $(if $(RTO),-rto $(RTO),)
 LOSS_FLAG  := $(if $(LOSS),-sim-loss $(LOSS),)
 DELAY_FLAG := $(if $(DELAY),-sim-delay $(DELAY),)
@@ -58,17 +48,16 @@ SHELL := bash
         test vet lint race fuzz check report stop clean
 
 help: ## mostra esta ajuda
-	@echo "Sigma Protocol — alvos disponíveis:"
+	@echo "Sigma Protocol, alvos:"
 	@echo
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
 	  | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
 	@echo
-	@echo "Parâmetros (sobrescreva com VAR=valor): PASSWORD BIND SERVER SERVERS"
+	@echo "Parametros (sobrescreva com VAR=valor): PASSWORD BIND SERVER SERVERS"
 	@echo "  DIR OUT WINDOW FILE SRC DASH PINGS SIZE RTO LOSS DELAY CLOUD."
 
-# --------------------------------------------------------------- build / setup
-build: ## compila os binários (bin/sigma-server, bin/sigma-client)
-	$(NIX) go build -o bin/ ./cmd/...
+build: ## compila os binarios (bin/sigma-server, bin/sigma-client)
+	$(GO) build -o bin/ ./cmd/...
 
 test-file: ## cria um arquivo de teste em $(DIR)/$(FILE) (SIZE bytes)
 	mkdir -p $(DIR)
@@ -83,14 +72,12 @@ init: build test-file ## build + arquivo de teste + sobe o servidor (use os alvo
 	echo "Em outro terminal: make list | make downloadFile | make sendFile"
 	$(SERVER_BIN) -bind $(BIND) -dir $(DIR) -window $(WINDOW) $(DASH_FLAG) -v
 
-# --------------------------------------------------------------------- servidor
 server: build ## sobe um servidor (foreground) com dashboard
 	echo "Servidor em $(BIND) | dashboard=http://localhost$(DASH)"
 	$(SERVER_BIN) -bind $(BIND) -dir $(DIR) -window $(WINDOW) $(DASH_FLAG) $(LOSS_FLAG) $(DELAY_FLAG) -v
 
-dashboard: server ## alias de 'server' (o servidor já expõe o dashboard em $(DASH))
+dashboard: server ## alias de 'server' (o servidor ja expoe o dashboard em $(DASH))
 
-# ----------------------------------------------------------------------- cliente
 list: build ## lista os arquivos do servidor ($(SERVER))
 	$(CLIENT_BIN) -server $(SERVER) list
 
@@ -105,7 +92,6 @@ sendFile: build ## envia $(SRC) para o servidor
 probe: build ## mede o RTT dos servidores em $(SERVERS) e mostra a escolha (mini-CDN)
 	$(CLIENT_BIN) -servers $(SERVERS) -pings $(PINGS) probe
 
-# ------------------------------------------------------------------- mini-CDN local
 mini-cdn: build test-file ## sobe 2 servidores locais (9000 perto, 9001 +40ms), roda o probe e deixa no ar
 	echo "subindo servidor A (127.0.0.1:9000) e B (127.0.0.1:9001, +40ms de atraso)..."
 	$(SERVER_BIN) -bind 127.0.0.1:9000 -dir $(DIR) -window $(WINDOW) -dashboard :8080 & P1=$$!
@@ -117,7 +103,6 @@ mini-cdn: build test-file ## sobe 2 servidores locais (9000 perto, 9001 +40ms), 
 	echo "servidores no ar: A=http://localhost:8080  B=http://localhost:8081  (Ctrl-C para encerrar)"
 	wait
 
-# ------------------------------------------------------------------------- nuvem
 cloud-probe: build ## probe comparando a nuvem ($(CLOUD)) com um servidor local
 	$(CLIENT_BIN) -servers $(CLOUD):9000,127.0.0.1:9000 -pings $(PINGS) probe
 
@@ -129,8 +114,8 @@ cloud-download: build ## baixa $(FILE) direto do servidor na nuvem ($(CLOUD))
 deploy: ## (re)implanta o servidor na VM da nuvem via SSH (deploy/gcp/deploy.sh)
 	cd deploy/gcp && SIGMA_IP=$(CLOUD) SIGMA_SSH_USER=$(SSH_USER) SIGMA_PASSWORD=$(PASSWORD) ./deploy.sh
 
-# ---------------------------------------------------- cenários de desempenho (§6)
-# RTT nominal = 2x sim-delay; perda aplicada nos dois sentidos. CSV em $(RESULTS).
+# Cenarios da secao 6 do enunciado. Os dois lados aplicam o atraso, entao o
+# RTT e 2x sim-delay, e a perda vale nos dois sentidos.
 define run_scenario
 	mkdir -p $(OUT) $(RESULTS)
 	rm -f "$(OUT)/$(FILE)"
@@ -143,22 +128,22 @@ define run_scenario
 	exit $$rc
 endef
 
-scenario1: build test-file ## cenário C1: RTT 25ms, 0% perda (80 MiB)
+scenario1: build test-file ## cenario C1: RTT 25ms, 0% perda (80 MiB)
 	$(call run_scenario,-sim-delay 12.5ms,c1)
 
-scenario2: build test-file ## cenário C2: RTT 100ms, 0% perda
+scenario2: build test-file ## cenario C2: RTT 100ms, 0% perda
 	$(call run_scenario,-sim-delay 50ms,c2)
 
-scenario3: build test-file ## cenário C3: RTT 100ms, 5% perda
+scenario3: build test-file ## cenario C3: RTT 100ms, 5% perda
 	$(call run_scenario,-sim-delay 50ms -sim-loss 0.05,c3)
 
-scenario4: build test-file ## cenário C4: RTT 400ms, 5% perda
+scenario4: build test-file ## cenario C4: RTT 400ms, 5% perda
 	$(call run_scenario,-sim-delay 200ms -sim-loss 0.05,c4)
 
-perf: scenario1 scenario2 scenario3 scenario4 ## roda os 4 cenários de desempenho em sequência
+perf: scenario1 scenario2 scenario3 scenario4 ## roda os 4 cenarios de desempenho em sequencia
 	echo "CSVs em $(RESULTS)/"
 
-window-compare: build test-file ## compara stop-and-wait (janela 1) vs. janela deslizante (1024) no mesmo cenário
+window-compare: build test-file ## compara stop-and-wait (janela 1) vs. janela deslizante (1024) no mesmo cenario
 	mkdir -p $(OUT) $(RESULTS)
 	$(SERVER_BIN) -bind 127.0.0.1:9000 -dir $(DIR) -window 1024 -rto 200ms -sim-delay 50ms & SRV=$$!
 	trap 'kill $$SRV 2>/dev/null || true' EXIT INT TERM
@@ -173,32 +158,31 @@ window-compare: build test-file ## compara stop-and-wait (janela 1) vs. janela d
 	wait $$SRV 2>/dev/null || true
 	exit $$rc
 
-# ----------------------------------------------------------- testes automatizados
-test: ## roda a suíte de testes (go test ./...)
-	$(NIX) go test ./...
+test: ## roda a suite de testes (go test ./...)
+	$(GO) test ./...
 
-vet: ## análise estática (go vet ./...)
-	$(NIX) go vet ./...
+vet: ## analise estatica (go vet ./...)
+	$(GO) vet ./...
 
-lint: ## linter adicional (staticcheck ./...)
-	$(NIX) staticcheck ./...
+lint: ## linter adicional (staticcheck, se instalado)
+	command -v staticcheck >/dev/null || { echo "staticcheck nao instalado: go install honnef.co/go/tools/cmd/staticcheck@latest"; exit 1; }
+	staticcheck ./...
 
 race: ## testes com detector de corrida (precisa de cgo)
-	$(NIX) go test -race ./...
+	CGO_ENABLED=1 $(GO) test -race ./...
 
-fuzz: ## fuzz do decodificador de cabeçalho (30s)
-	$(NIX) go test -run='^$$' -fuzz=FuzzDecode -fuzztime=30s ./internal/wire/
+fuzz: ## fuzz do decodificador de cabecalho (30s)
+	$(GO) test -run='^$$' -fuzz=FuzzDecode -fuzztime=30s ./internal/wire/
 
 check: test vet ## test + vet
 
-# -------------------------------------------------------------- relatório / limpeza
-report: ## compila o relatório (article/main.pdf)
-	$(NIX) make -C article
+report: ## compila o relatorio (article/main.pdf)
+	$(MAKE) -C article
 
-stop: ## encerra servidores sigma em execução nesta máquina
+stop: ## encerra servidores sigma em execucao nesta maquina
 	-pkill -f '$(SERVER_BIN)' 2>/dev/null || true
 	echo "servidores encerrados (se havia algum)."
 
-clean: ## remove binários, downloads e resultados dos cenários
+clean: ## remove binarios, downloads e resultados dos cenarios
 	rm -rf bin $(OUT) $(RESULTS)
 	echo "limpo."

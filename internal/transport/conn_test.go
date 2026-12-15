@@ -13,13 +13,13 @@ func TestPipeDeliversInOrder(t *testing.T) {
 	defer a.Close()
 	defer b.Close()
 
-	for _, msg := range []string{"um", "dois", "três"} {
+	for _, msg := range []string{"um", "dois", "tres"} {
 		if _, err := a.WriteTo([]byte(msg), nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 	buf := make([]byte, 16)
-	for _, want := range []string{"um", "dois", "três"} {
+	for _, want := range []string{"um", "dois", "tres"} {
 		n, addr, err := b.ReadFrom(buf)
 		if err != nil {
 			t.Fatal(err)
@@ -30,7 +30,7 @@ func TestPipeDeliversInOrder(t *testing.T) {
 	}
 }
 
-// WriteTo deve copiar o buffer: o chamador pode reutilizá-lo imediatamente.
+// WriteTo tem que copiar: o emissor reutiliza o buffer logo em seguida.
 func TestPipeCopiesBuffer(t *testing.T) {
 	a, b := Pipe(0)
 	defer a.Close()
@@ -73,7 +73,7 @@ func TestReadDeadline(t *testing.T) {
 		t.Fatal("prazo expirou cedo demais")
 	}
 
-	// Prazo no passado falha imediatamente; prazo zero remove o limite.
+	// Prazo no passado falha na hora; prazo zero remove o limite.
 	b.SetReadDeadline(time.Now().Add(-time.Second))
 	if _, _, err := b.ReadFrom(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("prazo no passado: %v", err)
@@ -85,7 +85,7 @@ func TestReadDeadline(t *testing.T) {
 	}
 }
 
-// Alterar o prazo enquanto uma leitura espera deve valer para essa leitura.
+// Mudar o prazo com uma leitura ja bloqueada deve valer para ela.
 func TestDeadlineChangeWakesReader(t *testing.T) {
 	a, b := Pipe(0)
 	defer a.Close()
@@ -104,7 +104,7 @@ func TestDeadlineChangeWakesReader(t *testing.T) {
 			t.Fatalf("esperado timeout, obtido %v", err)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("leitura não acordou após mudança de prazo")
+		t.Fatal("leitura nao acordou apos mudanca de prazo")
 	}
 }
 
@@ -125,9 +125,9 @@ func TestCloseUnblocksReader(t *testing.T) {
 			t.Fatalf("esperado net.ErrClosed, obtido %v", err)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("Close não desbloqueou a leitura")
+		t.Fatal("Close nao desbloqueou a leitura")
 	}
 	if _, err := b.WriteTo([]byte("x"), nil); !errors.Is(err, net.ErrClosed) {
-		t.Fatalf("WriteTo após Close: %v", err)
+		t.Fatalf("WriteTo apos Close: %v", err)
 	}
 }

@@ -1,17 +1,9 @@
-// Package dashboard expõe, por HTTP, as métricas de uma transferência Sigma ao
-// vivo: RTT, throughput, perdas, retransmissões e janela atual (seção 8 do
-// enunciado, "Dashboard Web").
+// Package dashboard mostra por HTTP as metricas ao vivo das transferencias.
 //
-// O dado vem do transporte: para cada transferência, a aplicação registra um
-// hook (Hook) em transport.Config.OnProgress; o transporte chama esse hook
-// periodicamente com um transport.Snapshot. O dashboard guarda a última amostra
-// de cada transferência e serve:
-//
-//   - GET /            página HTML que se atualiza sozinha (sem dependências externas);
-//   - GET /api/stats   JSON com a transferência atual e o histórico recente.
-//
-// Serve tanto o servidor (emissor nos downloads: mostra as cinco métricas) quanto
-// o cliente (emissor nos uploads; receptor nos downloads).
+// O transporte empurra amostras (Snapshot) por um hook e a pagina faz polling
+// em /api/stats. Polling em vez de websocket/SSE porque e uma pagina so, com
+// atualizacao a cada 500 ms, e assim nao precisa de dependencia nenhuma. O
+// HTML e embutido no binario para funcionar offline.
 package dashboard
 
 import (
@@ -30,29 +22,24 @@ import (
 //go:embed index.html
 var assets embed.FS
 
-// maxHistory é quantas transferências concluídas o dashboard lembra.
 const maxHistory = 20
 
-// Dashboard acumula as amostras das transferências e as serve por HTTP.
 type Dashboard struct {
-	role string // "servidor" ou "cliente", só para exibição
+	role string // so para exibicao
 
 	mu      sync.Mutex
-	active  map[uint64]transport.Snapshot // transferências em andamento, por Transfer ID
-	last    transport.Snapshot            // última amostra recebida (de qualquer transferência)
+	active  map[uint64]transport.Snapshot // por Transfer ID
+	last    transport.Snapshot            // mantida para a pagina nao esvaziar quando a transferencia acaba
 	hasLast bool
-	history []transport.Snapshot // concluídas, mais recentes no fim
+	history []transport.Snapshot // mais recentes no fim
 }
 
-// New cria um dashboard. role aparece no cabeçalho da página ("servidor" ou
-// "cliente").
 func New(role string) *Dashboard {
 	return &Dashboard{role: role, active: map[uint64]transport.Snapshot{}}
 }
 
-// Hook devolve um callback de progresso para uma transferência; registre-o em
-// transport.Config.OnProgress. name e transfer identificam a transferência nas
-// amostras (o transporte não os conhece).
+// name e transfer vem da aplicacao: o transporte nao conhece o nome do
+// arquivo e o Snapshot dele nao carrega IDs.
 func (d *Dashboard) Hook(name string, transfer uint64) func(transport.Snapshot) {
 	return func(s transport.Snapshot) {
 		s.File = name
@@ -73,9 +60,8 @@ func (d *Dashboard) Hook(name string, transfer uint64) func(transport.Snapshot) 
 	}
 }
 
-// Serve inicia o servidor HTTP em addr (ex.: ":8080" ou "127.0.0.1:0") e o
-// desliga quando ctx é cancelado. Retorna o endereço efetivo onde está ouvindo
-// (útil quando a porta é 0).
+// Devolve o endereco efetivo porque com porta 0 so da para saber depois do
+// Listen.
 func (d *Dashboard) Serve(ctx context.Context, addr string) (string, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -96,8 +82,7 @@ func (d *Dashboard) Serve(ctx context.Context, addr string) (string, error) {
 	return ln.Addr().String(), nil
 }
 
-// snapView é a forma JSON de uma amostra, com durações já em milissegundos e
-// alguns campos derivados, para simplificar o JavaScript da página.
+// Duracoes ja em ms e percentuais ja calculados, para o JavaScript so exibir.
 type snapView struct {
 	Role        string  `json:"role"`
 	File        string  `json:"file"`
@@ -165,7 +150,7 @@ func (d *Dashboard) handleStats(w http.ResponseWriter, r *http.Request) {
 	for _, s := range d.active {
 		current = append(current, toView(s))
 	}
-	// Se não há transferência ativa, mostra a última amostra conhecida.
+	// Sem transferencia ativa, mostra a ultima amostra conhecida.
 	if len(current) == 0 && d.hasLast {
 		current = append(current, toView(d.last))
 	}

@@ -3,37 +3,31 @@
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
 \usepackage[brazil]{babel}
-\makeatletter
-\let\@afterindentfalse\@afterindenttrue
-\@afterindenttrue
-\makeatother
 \usepackage{graphicx,url,booktabs}
+
+\sloppy
 
 \title{Sigma Protocol: Transferência Confiável de Arquivos sobre UDP}
 \author{\small Pedro Alves de Paula\inst{1}, Lucas dos Anjos Camelo\inst{1}, Emerson Arlindo Meriguis Filho\inst{1}}
 \address{Universidade Federal de Ouro Preto (UFOP)\\ CSI510 -- Redes de Computadores II}
 
-\setlength{\intextsep}{7pt plus 2pt minus 2pt}
 \begin{document}
 \maketitle
-\vspace{-10pt}
 
 \begin{abstract}
 Sigma is a Go application that transfers files reliably over UDP. This report evaluates four combinations of round-trip time and packet loss using 80 MiB downloads, and examines RTT-based server selection both locally and against an instance deployed on a public cloud (IaaS). A live web dashboard reports the transfer metrics.
 \end{abstract}
-\vspace{5pt}
 
 \begin{resumo}
 O Sigma transfere arquivos sobre UDP com janela deslizante, retransmissão seletiva e verificação SHA-256. Avaliamos downloads de 80 MiB em quatro combinações de RTT e perda e demonstramos a seleção automática de servidor tanto entre instâncias locais quanto contra uma instância implantada em nuvem pública (IaaS). Um painel web exibe as métricas da transferência ao vivo.
 \end{resumo}
-\vspace{5pt}
 
 \section{Introdução}
-O UDP permite enviar datagramas sem estabelecer uma conexão de transporte, mas não garante que eles cheguem ao destino ou sejam entregues em ordem. Em uma transferência de arquivos, a aplicação precisa detectar perdas, recuperar os blocos ausentes e verificar se o conteúdo recebido corresponde ao original. O Sigma foi desenvolvido em Go para implementar essas funções sobre UDP.
+O UDP~\cite{rfc768} permite enviar datagramas sem estabelecer uma conexão de transporte, mas não garante que eles cheguem ao destino ou sejam entregues em ordem. Em uma transferência de arquivos, a aplicação precisa detectar perdas, recuperar os blocos ausentes e verificar se o conteúdo recebido corresponde ao original. O Sigma foi desenvolvido em Go para implementar essas funções sobre UDP.
 
 Este trabalho avalia como o atraso e a perda afetam a transferência de um arquivo de 80 MiB. Comparamos quatro cenários de rede e medimos RTT, vazão, taxa de perda e retransmissões. Também demonstramos como o cliente escolhe entre instâncias de servidor com base no RTT, tanto entre duas instâncias locais quanto entre uma instância local e outra implantada em nuvem pública. Por fim, descrevemos duas extensões: um painel web com as métricas ao vivo e a implantação do servidor em uma plataforma de infraestrutura como serviço (IaaS).
 \section{Implementação}
-O cliente autentica a sessão e pode listar, enviar e receber arquivos. Um cabeçalho binário de 44 bytes identifica o tipo, sessão, transferência, sequência, ACK, janela anunciada e comprimento do payload. O CRC32C permite rejeitar datagramas corrompidos. O emissor usa Selective Repeat e reenvia blocos cujo prazo expirou. O receptor guarda blocos adiantados, confirma cada bloco e grava o prefixo que já está em ordem. O SHA-256 do arquivo recebido é comparado ao hash original antes da publicação do arquivo. As métricas de cada transferência são expostas também por um painel web (Seção~\ref{sec:dashboard}).
+O cliente autentica a sessão por desafio e resposta com HMAC-SHA256~\cite{rfc2104} e pode listar, enviar e receber arquivos. Um cabeçalho binário de 44 bytes identifica o tipo, sessão, transferência, sequência, ACK, janela anunciada e comprimento do payload. O CRC32C~\cite{castagnoli1993} permite rejeitar datagramas corrompidos. O emissor usa Selective Repeat~\cite{kurose2021} e reenvia blocos cujo prazo expirou; o prazo segue o cálculo de RTO da RFC~6298~\cite{rfc6298}, sem amostrar blocos retransmitidos~\cite{karn1987}. O receptor guarda blocos adiantados, confirma cada bloco e grava o prefixo que já está em ordem. O SHA-256~\cite{fips180} do arquivo recebido é comparado ao hash original antes da publicação do arquivo. As métricas de cada transferência são expostas também por um painel web (Seção~\ref{sec:dashboard}).
 
 \section{Método experimental}
 Executamos cliente e servidor no mesmo PC Windows usando UDP em loopback e Go 1.26.0. Cada cenário utilizou um download de 83.886.080 bytes, payload máximo de 1.156 bytes e janela configurada em 1.024 blocos em ambos os lados. O simulador aplicou metade do RTT nominal no envio de cada lado e sorteou descartes independentemente nos dois sentidos. Houve uma execução por cenário; as duas execuções com perda se sobrepuseram parcialmente no mesmo PC.
@@ -117,12 +111,6 @@ Nuvem (GCP, us-west1) & 267  & 17,17  & 39,08 & OK \\
 
 Respondendo ao enunciado: o servidor escolhido foi o de menor RTT (o local); o impacto no desempenho da instância distante é a queda de goodput acima; e o mecanismo corresponde ao mapeamento por proximidade de uma CDN, ainda que uma CDN de produção use também DNS/anycast, carga e localização de conteúdo.
 
-\begin{figure}[!ht]
-\centering
-\IfFileExists{cdn-nuvem.png}{\includegraphics[width=.86\linewidth]{cdn-nuvem.png}}{\fbox{\parbox[c][2.4cm][c]{.86\linewidth}{\centering\small Captura do \texttt{probe}: medição de RTT das duas instâncias (local e nuvem) e seleção da de menor atraso.\\ Salvar em \texttt{article/cdn-nuvem.png}.}}}
-\caption{Seleção automática entre a instância local e a instância em nuvem (GCP), por RTT medido com PING/PONG.}
-\label{fig:cdn-nuvem}
-\end{figure}
 
 \section{Dashboard web}
 \label{sec:dashboard}
@@ -130,12 +118,15 @@ Como extensão, o sistema oferece um painel web que exibe, ao vivo, as métricas
 
 \begin{figure}[!ht]
 \centering
-\IfFileExists{dashboard.png}{\includegraphics[width=.86\linewidth]{dashboard.png}}{\fbox{\parbox[c][3cm][c]{.86\linewidth}{\centering\small Captura do dashboard web durante um download (RTT, throughput, perdas, retransmissões e janela atual).\\ Salvar em \texttt{article/dashboard.png}.}}}
+\includegraphics[width=.86\linewidth]{dashboard.png}
 \caption{Painel web com as métricas da transferência ao vivo.}
 \label{fig:dashboard}
 \end{figure}
 
 \section{Conclusão}
 Os quatro downloads preservaram o SHA-256 e o goodput variou com o RTT e os descartes. A seleção automática escolheu a instância de menor RTT tanto localmente quanto entre máquinas distintas, com uma das instâncias implantada em nuvem pública. Como extensões, o sistema inclui um painel web com as métricas ao vivo e a implantação automatizada do servidor em plataforma IaaS, cujo impacto no desempenho entre Brasil e EUA foi quantificado na Seção~\ref{sec:nuvem}.
+
+\bibliographystyle{sbc}
+\bibliography{references}
 
 \end{document}

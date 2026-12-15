@@ -14,7 +14,7 @@ import (
 
 const blockSize = files.BlockSize
 
-// makeData gera n bytes determinísticos (semente derivada de n).
+// Semente derivada de n para uma falha ser reproduzivel.
 func makeData(n int) []byte {
 	rng := rand.New(rand.NewPCG(uint64(n), 42))
 	b := make([]byte, n)
@@ -24,8 +24,6 @@ func makeData(n int) []byte {
 	return b
 }
 
-// readerAt adapta um []byte a io.ReaderAt (bytes.Reader também serviria; este é
-// explícito para os testes).
 type readerAt []byte
 
 func (r readerAt) ReadAt(p []byte, off int64) (int, error) {
@@ -36,7 +34,6 @@ func (r readerAt) ReadAt(p []byte, off int64) (int, error) {
 	return n, nil
 }
 
-// writerTo acumula o que o receptor grava, em ordem.
 type writerTo struct {
 	mu  sync.Mutex
 	buf []byte
@@ -55,15 +52,12 @@ func (w *writerTo) bytes() []byte {
 	return append([]byte(nil), w.buf...)
 }
 
-// result reúne o desfecho de uma transferência completa.
 type result struct {
-	send, recv         Stats
-	sendErr, recvErr   error
-	received           []byte
+	send, recv       Stats
+	sendErr, recvErr error
+	received         []byte
 }
 
-// runXfer roda Send e Receive ligados por um Pipe, opcionalmente envolvendo
-// cada ponta com wrapS/wrapR (perda, atraso, instrumentação).
 func runXfer(t *testing.T, data []byte, scfg, rcfg Config,
 	wrapS, wrapR func(PacketConn) PacketConn) result {
 	t.Helper()
@@ -95,8 +89,8 @@ func runXfer(t *testing.T, data []byte, scfg, rcfg Config,
 	return res
 }
 
-// tapConn instrumenta uma ponta: conta DATA/ACK enviados por seq e pode
-// descartar um número determinado de vezes um seq específico.
+// Perda dirigida (um seq especifico, N vezes) em vez de aleatoria, para o
+// teste afirmar exatamente quantas retransmissoes devem ocorrer.
 type tapConn struct {
 	PacketConn
 	mu       sync.Mutex
@@ -104,6 +98,7 @@ type tapConn struct {
 	dropAck  map[uint32]int
 	sentData map[uint32]int
 	sentAck  map[uint32]int
+	order    []uint32 // seqs de DATA na ordem de envio
 }
 
 func newTap(c PacketConn) *tapConn {
@@ -120,6 +115,7 @@ func (c *tapConn) WriteTo(p []byte, addr net.Addr) (int, error) {
 		switch h.Type {
 		case wire.TypeData:
 			c.sentData[h.Seq]++
+			c.order = append(c.order, h.Seq)
 			if c.dropData[h.Seq] > 0 {
 				c.dropData[h.Seq]--
 				c.mu.Unlock()
@@ -144,7 +140,7 @@ func (c *tapConn) dataSends(seq uint32) int {
 	return c.sentData[seq]
 }
 
-// delayed envolve uma ponta com atraso fixo por datagrama (simula metade do RTT).
+// Atraso fixo por sentido, ou seja, metade do RTT.
 func delayed(inner PacketConn, d time.Duration) PacketConn {
 	c, err := NewLossyConn(inner, LossyConfig{Send: Impairment{Delay: d}})
 	if err != nil {

@@ -1,13 +1,8 @@
-# Provisiona UMA VM "Always Free" (e2-micro) no Google Cloud para o teste da
-# mini-CDN. A segunda instância do servidor roda na sua própria máquina (local),
-# então basta 1 VM na nuvem: o cliente mede o RTT para o servidor local (~ms) e
-# para o da nuvem (dezenas de ms) e escolhe o mais próximo.
+# Uma VM so: o segundo servidor da mini-CDN e a maquina local, e a diferenca
+# de RTT entre os dois (ms vs dezenas de ms) ja basta para testar a escolha.
+# e2-micro e disco pd-standard de 30 GB cabem no Always Free.
 #
-# Cria uma VPC dedicada, firewall (SSH + porta UDP do Sigma + dashboard) e a VM.
-# O binário é enviado depois por deploy.sh. Compatível com OpenTofu e Terraform.
-#
-# Autenticação: Application Default Credentials
-#   gcloud auth application-default login
+# Credenciais: gcloud auth application-default login
 
 terraform {
   required_providers {
@@ -54,20 +49,20 @@ resource "google_compute_firewall" "allow" {
 
 resource "google_compute_instance" "server" {
   name         = "sigma-server"
-  machine_type = var.machine_type # e2-micro = Always Free (us-west1/us-central1/us-east1)
+  machine_type = var.machine_type
   zone         = var.zone
 
   boot_disk {
     initialize_params {
       image = var.image
-      size  = 30            # até 30 GB de Standard PD cabem no Always Free
-      type  = "pd-standard" # disco padrão (free tier); pd-balanced/ssd são cobrados
+      size  = 30
+      type  = "pd-standard"
     }
   }
 
   network_interface {
     subnetwork = google_compute_subnetwork.subnet.id
-    access_config {} # IP público efêmero
+    access_config {} # IP publico efemero
   }
 
   metadata = {

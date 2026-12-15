@@ -9,14 +9,10 @@ import (
 	"github.com/PedroAlvesPaula/sigma-protocol/internal/transport"
 )
 
-// vconn é a conexão virtual de UMA transferência no servidor.
-//
-// O servidor tem um único socket UDP para todos os clientes. O laço principal
-// (Server.Serve) lê esse socket e coloca na fila de cada vconn os datagramas
-// da transferência correspondente. Para o transporte, vconn se comporta como
-// um socket exclusivo: ReadFrom só devolve datagramas daquela transferência e
-// WriteTo escreve direto no socket compartilhado. Assim o mesmo código de
-// transporte serve para cliente, servidor e testes.
+// O servidor usa um socket UDP so para todos os clientes, e o laco principal
+// distribui os datagramas por transferencia. vconn faz cada transferencia
+// enxergar um socket exclusivo, assim o transporte e o mesmo no cliente, no
+// servidor e nos testes, sem saber que existe multiplexacao.
 type vconn struct {
 	sock transport.PacketConn
 	peer net.Addr
@@ -31,15 +27,14 @@ type vconn struct {
 
 var _ transport.PacketConn = (*vconn)(nil)
 
-// vconnQueue é a capacidade da fila; cheia, novos datagramas são descartados
-// (como no buffer de recepção de um socket) e o transporte os recupera.
+// Fila cheia descarta, como um socket: o transporte recupera por
+// retransmissao, e o laco principal nunca trava por causa de um cliente lento.
 const vconnQueue = 4096
 
 func newVConn(sock transport.PacketConn, peer net.Addr) *vconn {
 	return &vconn{sock: sock, peer: peer, ch: make(chan []byte, vconnQueue), closed: make(chan struct{})}
 }
 
-// push entrega um datagrama (já copiado) sem bloquear o laço principal.
 func (v *vconn) push(b []byte) {
 	select {
 	case v.ch <- b:
@@ -81,8 +76,8 @@ func (v *vconn) WriteTo(p []byte, _ net.Addr) (int, error) {
 	return v.sock.WriteTo(p, v.peer)
 }
 
-// SetReadDeadline vale para a próxima chamada de ReadFrom (o transporte
-// sempre define o prazo antes de ler).
+// So vale para a proxima leitura, nao acorda um ReadFrom ja bloqueado. Basta
+// porque o transporte sempre define o prazo antes de ler.
 func (v *vconn) SetReadDeadline(t time.Time) error {
 	v.mu.Lock()
 	v.deadline = t

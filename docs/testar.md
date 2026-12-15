@@ -82,8 +82,8 @@ make sendFile SRC=caminho/arquivo.ext   # envia um arquivo para o servidor
 O que observar no **download/upload**:
 
 - `sha256 original` e `sha256 recebido` — devem ser **iguais** (integridade).
-- `goodput` (Mbit/s), `duração`, `DATA recebidos/enviados`, `duplicados`,
-  `corrompidos`, `RTT` e `retransmissões`.
+- `goodput` (Mbit/s), `duracao`, `DATA recebidos/enviados`, `duplicados`,
+  `corrompidos`, `RTT` e `retransmissoes`.
 - Mensagem final `integridade: OK (hashes iguais)`.
 
 > `make downloadFile` apaga o destino anterior antes de baixar, então pode rodar
@@ -102,10 +102,10 @@ Com um servidor rodando (`make init`), provoque cada caso:
 | Teste | Como provocar | Resultado esperado |
 | --- | --- | --- |
 | Senha incorreta | `make list PASSWORD=errada` | `erro: senha incorreta` (`AUTH_FAILED`) |
-| Arquivo inexistente | `make downloadFile FILE=naoexiste.bin` | `arquivo não encontrado no servidor` (`NOT_FOUND`) |
+| Arquivo inexistente | `make downloadFile FILE=naoexiste.bin` | `arquivo nao encontrado no servidor` (`NOT_FOUND`) |
 | Upload de nome já existente | `make sendFile SRC=shared/teste.bin` | `já existe um arquivo com esse nome` (`EXISTS`) |
-| Perdas na rede | `make downloadFile LOSS=0.05` | pacotes perdidos são recuperados por retransmissão (veja `duplicados`/`retransmissões`); conclui com integridade OK |
-| Servidor fora do ar | `make stop` e então `make list` | `servidor não responde` após as retransmissões |
+| Perdas na rede | `make downloadFile LOSS=0.05` | pacotes perdidos são recuperados por retransmissão (veja `duplicados`/`retransmissoes`); conclui com integridade OK |
+| Servidor fora do ar | `make stop` e então `make list` | `servidor nao responde` após as retransmissões |
 | Dados corrompidos | datagrama com bit alterado (coberto pelo `make fuzz` e pelos testes de `wire`) | rejeitado pelo CRC32C e descartado; recuperado por retransmissão |
 | Hash divergente | adulterar o arquivo durante um upload (manual) | servidor responde `HASH_MISMATCH` e descarta o temporário |
 
@@ -125,7 +125,7 @@ sha256sum downloads/teste.bin      # recebido (no cliente)
 ```
 
 O servidor também registra o SHA-256 de cada arquivo no log ao iniciar
-(“arquivo disponível … sha256=…”).
+(`arquivo disponivel ... sha256=...`).
 
 ---
 
@@ -286,7 +286,7 @@ Compile o relatório com `make report` (gera `article/main.pdf`).
 | Sintoma | Causa provável / solução |
 | --- | --- |
 | `senha incorreta` | `PASSWORD` diferente entre cliente e servidor |
-| `servidor não responde` | servidor no ar? porta/firewall liberados? `SERVER` certo? |
+| `servidor nao responde` | servidor no ar? porta/firewall liberados? `SERVER` certo? |
 | `address already in use` | servidor anterior ainda rodando — `make stop` e tente de novo |
 | cliente não recebe PONG | porta UDP bloqueada, ou servidor em `127.0.0.1` em vez de `:9000` |
 | `arquivo não encontrado` | nome não existe no `DIR` do servidor (confira com `make list`) |

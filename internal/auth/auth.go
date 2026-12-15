@@ -1,13 +1,11 @@
-// Package auth implementa a autenticação por senha do Sigma Protocol
-// (desafio/resposta com HMAC-SHA256), descrita em docs/protocolo.md, seção 9.2.
+// Package auth faz a autenticacao por desafio/resposta (docs/protocolo.md 9.2).
 //
-// A senha nunca trafega: o servidor envia um nonce aleatório de uso único e
-// o cliente responde com HMAC-SHA256(chave, SessionID || nonce), onde
-// chave = SHA-256(senha). O servidor recalcula e compara em tempo constante.
+// A senha nunca trafega: o servidor manda um nonce de uso unico e o cliente
+// responde HMAC-SHA256(SHA-256(senha), SessionID || nonce). Incluir o
+// SessionID impede reaproveitar uma resposta capturada em outra sessao.
 //
-// Limitações (documentadas no relatório): não há confidencialidade, o
-// servidor não é autenticado e quem captura um desafio e sua resposta pode
-// tentar adivinhar senhas fracas offline.
+// Limitacoes conhecidas: sem confidencialidade, o servidor nao se autentica e
+// quem captura desafio+resposta pode testar senhas fracas offline.
 package auth
 
 import (
@@ -18,22 +16,19 @@ import (
 	"encoding/hex"
 )
 
-// NonceLen é o tamanho do desafio em bytes.
 const NonceLen = 32
 
-// Key deriva a chave de HMAC a partir da senha.
 func Key(password string) [sha256.Size]byte {
 	return sha256.Sum256([]byte(password))
 }
 
-// NewNonce gera um desafio aleatório.
 func NewNonce() []byte {
 	n := make([]byte, NonceLen)
 	rand.Read(n)
 	return n
 }
 
-// NewID gera um identificador aleatório não nulo (Session ID, Transfer ID).
+// Zero e reservado para "sem sessao/transferencia" no cabecalho.
 func NewID() uint64 {
 	for {
 		var b [8]byte
@@ -44,8 +39,6 @@ func NewID() uint64 {
 	}
 }
 
-// MAC calcula a resposta ao desafio: HMAC-SHA256(key, SessionID || nonce),
-// com o SessionID em big-endian.
 func MAC(key [sha256.Size]byte, session uint64, nonce []byte) []byte {
 	m := hmac.New(sha256.New, key[:])
 	var sid [8]byte
@@ -55,7 +48,8 @@ func MAC(key [sha256.Size]byte, session uint64, nonce []byte) []byte {
 	return m.Sum(nil)
 }
 
-// Verify confere uma resposta recebida em hexadecimal, em tempo constante.
+// hmac.Equal compara em tempo constante para nao vazar, pelo tempo de
+// resposta, quantos bytes do MAC estavam certos.
 func Verify(key [sha256.Size]byte, session uint64, nonce []byte, macHex string) bool {
 	got, err := hex.DecodeString(macHex)
 	if err != nil {

@@ -15,8 +15,6 @@ import (
 	"github.com/PedroAlvesPaula/sigma-protocol/internal/transport"
 )
 
-// startServer sobe um servidor real em 127.0.0.1 (porta livre), com atraso
-// opcional nas respostas.
 func startServer(t *testing.T, delay time.Duration) net.Addr {
 	t.Helper()
 	udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -111,7 +109,7 @@ func TestChooseTieAndMedian(t *testing.T) {
 		t.Fatalf("empate deve escolher o primeiro, escolheu %d", best)
 	}
 	if m := discovery.Median([]time.Duration{5 * ms, 1 * ms, 100 * ms}); m != 5*ms {
-		t.Fatalf("mediana ímpar = %v", m)
+		t.Fatalf("mediana impar = %v", m)
 	}
 	if m := discovery.Median([]time.Duration{4 * ms, 2 * ms}); m != 3*ms {
 		t.Fatalf("mediana par = %v", m)

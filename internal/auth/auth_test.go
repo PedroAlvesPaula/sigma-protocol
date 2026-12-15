@@ -17,13 +17,13 @@ func TestVerify(t *testing.T) {
 		t.Fatal("senha errada aceita")
 	}
 	if Verify(key, 43, nonce, mac) {
-		t.Fatal("resposta aceita em outra sessão")
+		t.Fatal("resposta aceita em outra sessao")
 	}
 	if Verify(key, 42, NewNonce(), mac) {
 		t.Fatal("resposta aceita para outro desafio (replay)")
 	}
 	if Verify(key, 42, nonce, "zz") {
-		t.Fatal("hex inválido aceito")
+		t.Fatal("hex invalido aceito")
 	}
 	if NewID() == 0 {
 		t.Fatal("ID zero")

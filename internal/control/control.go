@@ -1,11 +1,10 @@
-// Package control implementa a troca confiável de mensagens de controle do
-// Sigma Protocol: o lado que pede (cliente) envia uma requisição e espera a
-// resposta correspondente, retransmitindo a requisição por timeout.
+// Package control e o pedido/resposta confiavel das mensagens de controle.
 //
-// Correspondência requisição/resposta: a requisição leva um número em
-// Header.Seq; a resposta ecoa esse número em Header.Ack. O servidor guarda a
-// última resposta de cada sessão e a reenvia quando recebe a mesma
-// requisição de novo, então retransmitir é sempre seguro (idempotente).
+// Stop-and-wait basta aqui: o controle e uma mensagem por vez e pequena, nao
+// compensa reaproveitar o Selective Repeat. A requisicao leva um numero em
+// Seq e a resposta o ecoa em Ack. O servidor guarda a ultima resposta de cada
+// sessao e a reenvia se a mesma requisicao chegar de novo, entao retransmitir
+// e seguro mesmo para PUT/GET, que nao sao idempotentes por natureza.
 package control
 
 import (
@@ -22,18 +21,14 @@ import (
 	"github.com/PedroAlvesPaula/sigma-protocol/internal/wire"
 )
 
-// Config controla a retransmissão de requisições.
 type Config struct {
-	// Timeout é a espera pela primeira resposta; dobra a cada tentativa até
-	// MaxTimeout (backoff exponencial).
+	// Dobra a cada tentativa ate MaxTimeout.
 	Timeout    time.Duration
 	MaxTimeout time.Duration
-	// Attempts é o número total de envios da requisição.
-	Attempts int
+	Attempts   int
 }
 
-// DefaultConfig cobre RTTs de até ~1 s (cenário 4 tem 400 ms) e desiste em
-// cerca de 15 s.
+// Cobre RTT de ate ~1s (o cenario 4 tem 400 ms) e desiste em cerca de 15s.
 var DefaultConfig = Config{Timeout: 500 * time.Millisecond, MaxTimeout: 4 * time.Second, Attempts: 6}
 
 func (c Config) withDefaults() Config {
@@ -49,10 +44,8 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-// ErrNoResponse indica que o par não respondeu após todas as tentativas.
-var ErrNoResponse = errors.New("servidor não responde")
+var ErrNoResponse = errors.New("servidor nao responde")
 
-// Send codifica e envia um datagrama.
 func Send(conn transport.PacketConn, peer net.Addr, h wire.Header, payload []byte) error {
 	buf := make([]byte, wire.MaxDatagram)
 	n, err := wire.Encode(buf, h, payload)
@@ -63,13 +56,8 @@ func Send(conn transport.PacketConn, peer net.Addr, h wire.Header, payload []byt
 	return err
 }
 
-// Call envia a requisição (h, payload) e espera uma resposta de um dos tipos
-// em want, ou ERROR, com Ack igual a h.Seq. Se h.SessionID não for zero, a
-// resposta precisa ser da mesma sessão. Datagramas que não correspondem são
-// descartados.
-//
-// Um ERROR recebido vira *proto.RemoteError. O payload retornado é uma cópia
-// e pode ser guardado.
+// Datagramas que nao casam (tipo, Ack ou sessao) sao descartados em silencio:
+// podem ser respostas atrasadas de uma tentativa anterior.
 func Call(ctx context.Context, conn transport.PacketConn, peer net.Addr, h wire.Header,
 	payload []byte, cfg Config, want ...wire.MsgType) (wire.Header, []byte, error) {
 
@@ -98,7 +86,7 @@ func Call(ctx context.Context, conn transport.PacketConn, peer net.Addr, h wire.
 			}
 			m, addr, err := conn.ReadFrom(buf)
 			if errors.Is(err, os.ErrDeadlineExceeded) {
-				break // próxima tentativa
+				break // proxima tentativa
 			}
 			if err != nil {
 				return wire.Header{}, nil, err
@@ -125,5 +113,5 @@ func Call(ctx context.Context, conn transport.PacketConn, peer net.Addr, h wire.
 		}
 		timeout = min(2*timeout, cfg.MaxTimeout)
 	}
-	return wire.Header{}, nil, fmt.Errorf("%w: %v sem resposta após %d tentativas", ErrNoResponse, h.Type, cfg.Attempts)
+	return wire.Header{}, nil, fmt.Errorf("%w: %v sem resposta apos %d tentativas", ErrNoResponse, h.Type, cfg.Attempts)
 }

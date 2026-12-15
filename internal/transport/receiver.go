@@ -13,17 +13,13 @@ import (
 	"github.com/PedroAlvesPaula/sigma-protocol/internal/wire"
 )
 
-// Receive recebe a transferência ids de peer e escreve os size bytes em dst,
-// em ordem. Mantém um buffer de reordenação limitado à janela (cfg.Window):
-// blocos fora de ordem são guardados e só o prefixo contíguo é escrito em dst.
-// Cada ACK anuncia o espaço livre do buffer (controle de fluxo).
+// So o prefixo contiguo e escrito em dst; blocos fora de ordem esperam num
+// buffer limitado a cfg.Window. Escrever em ordem deixa o Sink calcular o
+// SHA-256 em streaming, e limitar o buffer fixa o uso de memoria. Cada ACK
+// anuncia o espaco livre (controle de fluxo).
 //
-// Ao receber o FIN com todos os blocos gravados, chama finalize (tipicamente
-// files.Sink.Commit, que confere o SHA-256 e publica o arquivo): se finalize
-// falhar, envia ERROR com proto.CodeFor(err) no lugar do FIN_ACK e retorna o
-// erro; senão envia FIN_ACK e responde FINs repetidos por cfg.Linger.
-//
-// Um único goroutine é dono de todo o estado (rcvBase e buffer).
+// Diferente do emissor, aqui nao ha timer proprio: o receptor so reage ao que
+// chega, entao uma goroutine so, lendo direto do socket, basta.
 func Receive(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs,
 	dst io.Writer, size int64, cfg Config, finalize func() error) (Stats, error) {
 
@@ -52,8 +48,6 @@ func Receive(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs,
 	var rcvBase uint32
 	var start time.Time
 
-	// emit publica uma amostra do estado atual para o dashboard (se configurado).
-	// Roda no único goroutine do receptor, então lê seu próprio estado sem corrida.
 	var lastEmit time.Time
 	emit := func(finished bool) {
 		if cfg.OnProgress == nil {
@@ -94,21 +88,20 @@ func Receive(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs,
 			}
 			switch {
 			case h.Seq < rcvBase:
-				// Duplicata antiga: o ACK anterior pode ter se perdido. Reenvia o ACK.
+				// Duplicata: o ACK anterior provavelmente se perdeu, reenvia.
 				st.Duplicates++
 				reply(wire.Header{Type: wire.TypeAck, Ack: h.Seq, Window: window - uint32(len(bufm))})
 			case h.Seq < rcvBase+window:
-				// Dentro da janela. Valida o tamanho do bloco contra o META.
+				// Tamanho tem que bater com o META; senao o arquivo final teria o tamanho errado.
 				if _, k := files.BlockRange(h.Seq, size); k != len(p) {
-					continue // tamanho incoerente: descarta sem ACK
+					continue
 				}
 				if _, have := bufm[h.Seq]; have {
-					st.Duplicates++ // já estava no buffer
+					st.Duplicates++
 				} else {
-					bufm[h.Seq] = append([]byte(nil), p...) // cópia: p aponta para buf
+					bufm[h.Seq] = append([]byte(nil), p...) // p aponta para buf, que sera reutilizado
 					st.DataReceived++
 				}
-				// Escreve o prefixo contíguo.
 				for {
 					b, ok := bufm[rcvBase]
 					if !ok {
@@ -123,7 +116,7 @@ func Receive(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs,
 				}
 				reply(wire.Header{Type: wire.TypeAck, Ack: h.Seq, Window: window - uint32(len(bufm))})
 			default:
-				// h.Seq >= rcvBase+window: fora da janela. Descarta sem ACK.
+				// Fora da janela: sem ACK, para o emissor nao achar que o bloco foi guardado.
 				st.OutOfWindow++
 			}
 			if time.Since(lastEmit) >= 50*time.Millisecond {
@@ -131,7 +124,7 @@ func Receive(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs,
 			}
 		case wire.TypeFin:
 			if h.Seq != total || rcvBase != total {
-				continue // FIN prematuro: ainda faltam blocos. O emissor insiste.
+				continue // FIN antes da hora: o emissor vai repetir
 			}
 			if start.IsZero() {
 				start = time.Now()
@@ -154,10 +147,6 @@ func Receive(ctx context.Context, conn PacketConn, peer net.Addr, ids IDs,
 	}
 }
 
-// readOne devolve o próximo datagrama válido desta transferência, lido do
-// socket. Datagramas corrompidos são contados em corrupt; os de outras
-// transferências são ignorados. Retorna ErrTimeout se nada chegar até deadline
-// e ctx.Err() em cancelamento.
 func readOne(ctx context.Context, conn PacketConn, buf []byte, ids IDs,
 	deadline time.Time, corrupt *uint64) (wire.Header, []byte, error) {
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
@@ -190,8 +179,9 @@ func readOne(ctx context.Context, conn PacketConn, buf []byte, ids IDs,
 	}
 }
 
-// linger responde a FINs repetidos (caso o FIN_ACK se perca) por d, chamando
-// onFin a cada FIN. Erros encerram o linger silenciosamente.
+// Se o FIN_ACK se perder, o emissor repete o FIN e ficaria esperando ate dar
+// timeout. Responder por mais um tempo evita que um envio bem-sucedido seja
+// reportado como falha.
 func linger(ctx context.Context, conn PacketConn, buf []byte, ids IDs, d time.Duration,
 	corrupt *uint64, onFin func()) {
 	deadline := time.Now().Add(d)

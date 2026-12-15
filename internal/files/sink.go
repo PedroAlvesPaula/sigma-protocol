@@ -12,8 +12,7 @@ import (
 	"os"
 )
 
-// HashMismatchError indica que o SHA-256 do arquivo recebido difere do
-// anunciado no META. Traz os dois valores para log e relatório.
+// Guarda os dois hashes para o log mostrar o que chegou de fato.
 type HashMismatchError struct {
 	Want, Got [sha256.Size]byte
 }
@@ -22,12 +21,11 @@ func (e *HashMismatchError) Error() string {
 	return fmt.Sprintf("files: hash divergente: original %x, recebido %x", e.Want, e.Got)
 }
 
-// Sink grava um arquivo recebido em um temporário no diretório do catálogo,
-// calculando o SHA-256 em paralelo à escrita. Commit valida tamanho e hash e
-// só então publica o arquivo com o nome final; Abort descarta tudo.
-//
-// O transporte deve escrever os blocos em ordem (o receptor só entrega o
-// prefixo contíguo). Sink não é seguro para uso concorrente.
+// Grava num temporario e so renomeia para o nome final depois de conferir o
+// SHA-256: ninguem ve um arquivo pela metade ou corrompido no catalogo.
+// O hash e calculado durante a escrita para nao reler o arquivo no final,
+// o que exige receber os blocos em ordem (o receptor so entrega o prefixo
+// contiguo).
 type Sink struct {
 	cat  *Catalog
 	name string
@@ -46,8 +44,7 @@ type Sink struct {
 
 var _ io.Writer = (*Sink)(nil)
 
-// NewSink prepara o recebimento de name com size bytes e hash want. Falha com
-// ErrExists se name já existir (upload não sobrescreve arquivos).
+// Upload nunca sobrescreve: evita que um cliente apague arquivo de outro.
 func (c *Catalog) NewSink(name string, size int64, want [sha256.Size]byte) (*Sink, error) {
 	if err := ValidateName(name); err != nil {
 		return nil, err
@@ -66,7 +63,7 @@ func (c *Catalog) NewSink(name string, size int64, want [sha256.Size]byte) (*Sin
 	tmp := tmpPrefix + hex.EncodeToString(rnd[:])
 	f, err := c.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return nil, fmt.Errorf("files: criando temporário: %w", err)
+		return nil, fmt.Errorf("files: criando temporario: %w", err)
 	}
 	s := &Sink{cat: c, name: name, tmp: tmp, size: size, want: want, f: f,
 		bw: bufio.NewWriterSize(f, 256<<10), h: sha256.New()}
@@ -74,13 +71,10 @@ func (c *Catalog) NewSink(name string, size int64, want [sha256.Size]byte) (*Sin
 	return s, nil
 }
 
-// Name retorna o nome final do arquivo.
 func (s *Sink) Name() string { return s.name }
 
-// Written retorna quantos bytes já foram gravados.
 func (s *Sink) Written() int64 { return s.written }
 
-// Write grava p no temporário. Gravar além do tamanho anunciado é erro.
 func (s *Sink) Write(p []byte) (int, error) {
 	if s.done {
 		return 0, os.ErrClosed
@@ -93,10 +87,8 @@ func (s *Sink) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// Commit finaliza o recebimento: confere tamanho e SHA-256, sincroniza o
-// temporário em disco e o renomeia para o nome final. Em qualquer falha o
-// temporário é apagado. O hash recebido fica disponível em Received, inclusive
-// após falha de hash.
+// Sync antes do rename: se a maquina cair, o nome final nunca aponta para
+// dados que nao chegaram ao disco.
 func (s *Sink) Commit() error {
 	if s.done {
 		return os.ErrClosed
@@ -127,8 +119,8 @@ func (s *Sink) finish() error {
 	if err := s.f.Close(); err != nil {
 		return err
 	}
-	// Rename substituiria um arquivo criado por outro upload durante a
-	// transferência; confere de novo para não sobrescrever.
+	// Outro upload com o mesmo nome pode ter terminado enquanto este
+	// transferia, e o rename sobrescreveria sem avisar.
 	if ok, err := s.cat.exists(s.name); err != nil {
 		return err
 	} else if ok {
@@ -137,8 +129,7 @@ func (s *Sink) finish() error {
 	return s.cat.root.Rename(s.tmp, s.name)
 }
 
-// Abort descarta o recebimento e apaga o temporário. Pode ser chamado mais de
-// uma vez e depois de Commit (não faz nada nesse caso).
+// Idempotente e no-op apos Commit, para poder ficar num defer.
 func (s *Sink) Abort() error {
 	if s.done {
 		return nil
@@ -148,10 +139,9 @@ func (s *Sink) Abort() error {
 	return s.cat.root.Remove(s.tmp)
 }
 
-// Received retorna o SHA-256 dos bytes recebidos; válido após Commit.
+// Preenchido por Commit mesmo quando o hash nao confere.
 func (s *Sink) Received() [sha256.Size]byte { return s.got }
 
-// IsHashMismatch extrai um *HashMismatchError de err.
 func IsHashMismatch(err error) (*HashMismatchError, bool) {
 	var e *HashMismatchError
 	ok := errors.As(err, &e)

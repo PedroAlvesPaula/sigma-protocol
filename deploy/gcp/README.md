@@ -12,9 +12,8 @@ cliente ──┤
           └─ servidor NUVEM (e2-micro)    RTT ~dezenas de ms
 ```
 
-> Eu (assistente) não tenho conta GCP; os passos que exigem a **sua conta**
-> (login, `tofu apply`) são seus. Rede, firewall, cross-compile, envio e systemd
-> estão automatizados aqui.
+Login e `tofu apply` exigem uma conta GCP; rede, firewall, compilação, envio
+do binário e serviço systemd são automatizados aqui.
 
 ## Custo
 

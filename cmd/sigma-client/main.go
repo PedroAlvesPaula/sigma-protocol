@@ -1,13 +1,12 @@
-// Comando sigma-client: cliente de arquivos Sigma sobre UDP.
+// Uso:
 //
 //	sigma-client [flags] probe
 //	sigma-client [flags] list
 //	sigma-client [flags] get NOME
 //	sigma-client [flags] put CAMINHO
 //
-// As flags vêm antes do comando. Com vários servidores em -servers, o cliente
-// mede o RTT de todos (mini-CDN) e usa o mais rápido; -server força um.
-// A senha vem de SIGMA_PASSWORD ou é lida da entrada padrão.
+// Flags antes do comando (limitacao do pacote flag). Com varios -servers o
+// cliente escolhe pelo RTT (mini-CDN); -server pula a escolha.
 package main
 
 import (
@@ -50,16 +49,16 @@ type options struct {
 
 func main() {
 	var o options
-	flag.StringVar(&o.servers, "servers", "127.0.0.1:9000", "servidores UDP separados por vírgula (mini-CDN)")
-	flag.StringVar(&o.server, "server", "", "força um servidor, sem medir RTT (comparação manual)")
-	flag.StringVar(&o.out, "o", ".", "diretório de destino dos downloads")
-	flag.IntVar(&o.window, "window", xfer.DefaultConfig.Window, "janela de transmissão em blocos")
-	flag.DurationVar(&o.rto, "rto", xfer.DefaultConfig.RTO, "timeout de retransmissão")
-	flag.IntVar(&o.pings, "pings", 5, "PINGs por servidor na seleção")
-	flag.StringVar(&o.csvPath, "csv", "", "acrescenta uma linha de métricas da transferência neste CSV")
-	flag.Float64Var(&o.loss, "sim-loss", 0, "simulação: probabilidade de descartar cada datagrama enviado (0 a 1)")
-	flag.DurationVar(&o.delay, "sim-delay", 0, "simulação: atraso adicionado a cada datagrama enviado")
-	flag.StringVar(&o.dashboard, "dashboard", "", "endereço HTTP do dashboard web (ex.: :8081); mostra a transferência ao vivo em get/put")
+	flag.StringVar(&o.servers, "servers", "127.0.0.1:9000", "servidores UDP separados por virgula (mini-CDN)")
+	flag.StringVar(&o.server, "server", "", "forca um servidor, sem medir RTT (comparacao manual)")
+	flag.StringVar(&o.out, "o", ".", "diretorio de destino dos downloads")
+	flag.IntVar(&o.window, "window", xfer.DefaultConfig.Window, "janela de transmissao em blocos")
+	flag.DurationVar(&o.rto, "rto", xfer.DefaultConfig.RTO, "timeout de retransmissao")
+	flag.IntVar(&o.pings, "pings", 5, "PINGs por servidor na selecao")
+	flag.StringVar(&o.csvPath, "csv", "", "acrescenta uma linha de metricas da transferencia neste CSV")
+	flag.Float64Var(&o.loss, "sim-loss", 0, "simulacao: probabilidade de descartar cada datagrama enviado (0 a 1)")
+	flag.DurationVar(&o.delay, "sim-delay", 0, "simulacao: atraso adicionado a cada datagrama enviado")
+	flag.StringVar(&o.dashboard, "dashboard", "", "endereco HTTP do dashboard web (ex.: :8081); mostra a transferencia ao vivo em get/put")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "uso: %s [flags] probe | list | get NOME | put CAMINHO\n\nflags:\n", os.Args[0])
 		flag.PrintDefaults()
@@ -83,7 +82,7 @@ func run(ctx context.Context, o options, args []string) error {
 	switch {
 	case cmd == "probe" || cmd == "list":
 		if len(args) != 1 {
-			return fmt.Errorf("%s não recebe argumentos", cmd)
+			return fmt.Errorf("%s nao recebe argumentos", cmd)
 		}
 	case cmd == "get" || cmd == "put":
 		if len(args) != 2 {
@@ -94,7 +93,7 @@ func run(ctx context.Context, o options, args []string) error {
 		return fmt.Errorf("comando desconhecido %q", cmd)
 	}
 
-	udp, err := net.ListenUDP("udp", nil) // porta local efêmera
+	udp, err := net.ListenUDP("udp", nil) // porta efemera
 	if err != nil {
 		return err
 	}
@@ -181,18 +180,17 @@ func run(ctx context.Context, o options, args []string) error {
 	return nil
 }
 
-// waitDashboard mantém o processo (e o dashboard) no ar após a transferência,
-// para que a última amostra continue visível, até Ctrl-C.
+// Sem isso o processo sairia junto com a transferencia e a pagina perderia
+// a ultima amostra antes de alguem ver.
 func waitDashboard(ctx context.Context, dash *dashboard.Dashboard) {
 	if dash == nil {
 		return
 	}
-	fmt.Fprintln(os.Stderr, "transferência concluída; dashboard ainda no ar (Ctrl-C para encerrar)")
+	fmt.Fprintln(os.Stderr, "transferencia concluida; dashboard ainda no ar (Ctrl-C para encerrar)")
 	<-ctx.Done()
 }
 
-// httpHost torna o endereço de escuta amigável para o navegador: endereços
-// "qualquer interface" (vazio, 0.0.0.0, ::) viram localhost.
+// Endereco "qualquer interface" (vazio, 0.0.0.0, ::) nao abre no navegador.
 func httpHost(addr string) string {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -204,7 +202,6 @@ func httpHost(addr string) string {
 	return net.JoinHostPort(host, port)
 }
 
-// chooseServer aplica a seleção da mini-CDN, ou usa -server.
 func chooseServer(ctx context.Context, conn transport.PacketConn, o options, verbose bool) (net.Addr, error) {
 	if o.server != "" && !verbose {
 		return net.ResolveUDPAddr("udp", o.server)
@@ -237,9 +234,9 @@ func chooseServer(ctx context.Context, conn transport.PacketConn, o options, ver
 		for _, d := range r.RTTs {
 			samples = append(samples, ms(d))
 		}
-		status := "elegível"
+		status := "elegivel"
 		if !r.OK {
-			status = "indisponível"
+			status = "indisponivel"
 		}
 		fmt.Printf("  %-21s mediana %8s  respostas %d/%d  [%s]  %s\n",
 			r.Addr, ms(r.Median), len(r.RTTs), r.Sent, strings.Join(samples, " "), status)
@@ -256,11 +253,10 @@ func ms(d time.Duration) string {
 	return strconv.FormatFloat(float64(d)/float64(time.Millisecond), 'f', 2, 64) + "ms"
 }
 
-// report imprime o resultado da transferência e, com -csv, grava as métricas.
 func report(op string, server net.Addr, res client.Result, err error, csvPath string) {
 	st := res.Stats
 	if res.Meta.Name == "" || (err != nil && st.Duration == 0) {
-		return // falhou antes de transferir: o erro é impresso por main
+		return // falhou antes de transferir: main imprime o erro
 	}
 	fmt.Printf("%s %s (%d bytes, %d blocos)\n", op, res.Meta.Name, res.Meta.Size, st.Blocks)
 	fmt.Printf("  sha256 original: %s\n", hex.EncodeToString(res.Meta.SHA256[:]))
@@ -271,17 +267,17 @@ func report(op string, server net.Addr, res client.Result, err error, csvPath st
 	if st.Duration > 0 {
 		goodput = float64(st.Bytes) * 8 / st.Duration.Seconds() / 1e6
 	}
-	fmt.Printf("  duração da transferência: %v (total com negociação: %v)\n",
+	fmt.Printf("  duracao da transferencia: %v (total com negociacao: %v)\n",
 		st.Duration.Round(time.Millisecond), res.Elapsed.Round(time.Millisecond))
 	fmt.Printf("  goodput: %.2f Mbit/s\n", goodput)
 	if op == "PUT" {
-		fmt.Printf("  DATA enviados: %d, retransmissões: %d\n", st.DataSent, st.Retransmissions)
+		fmt.Printf("  DATA enviados: %d, retransmissoes: %d\n", st.DataSent, st.Retransmissions)
 	} else {
 		fmt.Printf("  DATA recebidos: %d, duplicados: %d, corrompidos descartados: %d\n",
 			st.DataReceived, st.Duplicates, st.Corrupt)
 	}
 	if st.RTTSamples > 0 {
-		fmt.Printf("  RTT: médio %v, mín %v, máx %v (%d amostras)\n",
+		fmt.Printf("  RTT: medio %v, min %v, max %v (%d amostras)\n",
 			st.RTTAvg.Round(time.Microsecond), st.RTTMin.Round(time.Microsecond),
 			st.RTTMax.Round(time.Microsecond), st.RTTSamples)
 	}

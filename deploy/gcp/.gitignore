@@ -1,4 +1,4 @@
-# Estado e segredos do Terraform/OpenTofu — nunca versionar.
+# Estado do tofu pode conter segredos.
 .terraform/
 .terraform.lock.hcl
 *.tfstate

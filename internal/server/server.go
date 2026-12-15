@@ -1,16 +1,11 @@
-// Package server implementa o servidor Sigma: autenticação, LIST, GET (o
-// servidor envia), PUT (o servidor recebe) e PING/PONG para a mini-CDN.
+// Package server e o servidor Sigma (detalhes em docs/aplicacao.md).
 //
-// Arquitetura (detalhada em docs/aplicacao.md):
-//
-//   - Um único socket UDP. Uma goroutine (Serve) lê todos os datagramas,
-//     valida com wire.Decode e decide o destino:
-//     DATA/ACK/FIN/FIN_ACK/ERROR com Transfer ID → fila da transferência;
-//     PING → PONG imediato; HELLO/AUTH/LIST/GET/PUT → handlers de controle.
-//   - Handlers de controle rodam na própria goroutine de Serve e são rápidos
-//     (nunca esperam a rede). O estado de sessões é protegido por s.mu.
-//   - Cada transferência roda em uma goroutine própria com uma conexão
-//     virtual (vconn) e chama xfer.Send (GET) ou xfer.Receive (PUT).
+// Um socket UDP so, lido por uma goroutine (Serve), porque UDP nao tem
+// accept: todos os clientes chegam pela mesma porta. Datagramas de
+// transferencia vao para a fila da vconn correspondente; PING e controle sao
+// respondidos ali mesmo. Os handlers de controle nunca esperam a rede, entao
+// atende-los no laco principal nao segura os outros clientes. Cada
+// transferencia roda em goroutine propria.
 package server
 
 import (
@@ -32,25 +27,21 @@ import (
 	"github.com/PedroAlvesPaula/sigma-protocol/internal/xfer"
 )
 
-// Config configura o servidor.
 type Config struct {
-	Catalog  *files.Catalog // diretório de arquivos compartilhados (obrigatório)
-	Password string         // senha exigida dos clientes (obrigatória)
-	Xfer     xfer.Config    // parâmetros das transferências
+	Catalog  *files.Catalog // obrigatorio
+	Password string         // obrigatoria
+	Xfer     xfer.Config
 
-	SessionIdle  time.Duration // sessão sem tráfego é removida (padrão 2 min)
-	MaxSessions  int           // padrão 64
-	MaxTransfers int           // transferências simultâneas (padrão 16)
-	Logger       *slog.Logger  // padrão slog.Default()
+	SessionIdle  time.Duration // padrao 2 min
+	MaxSessions  int           // padrao 64
+	MaxTransfers int           // padrao 16
+	Logger       *slog.Logger  // padrao slog.Default()
 
-	// Progress, se não nulo, devolve um hook de progresso por transferência
-	// (tipicamente dashboard.Dashboard.Hook). O servidor o liga em
-	// transport.Config.OnProgress de cada GET/PUT. Mantém o servidor
-	// desacoplado do pacote dashboard.
+	// Funcao em vez de *dashboard.Dashboard para o servidor nao depender do
+	// pacote do dashboard.
 	Progress func(name string, transfer uint64) func(transport.Snapshot)
 }
 
-// Server é um servidor Sigma ligado a um socket.
 type Server struct {
 	cfg  Config
 	conn transport.PacketConn
@@ -67,26 +58,22 @@ type Server struct {
 
 type xferKey struct{ session, transfer uint64 }
 
-// transfer é uma transferência em andamento.
 type transfer struct {
 	vc   *vconn
 	addr string
 }
 
-// finished guarda a resposta final de uma transferência recebida (PUT) por
-// alguns segundos, para responder a FIN repetido depois que ela terminou.
 type finished struct {
 	reply   []byte
 	expires time.Time
 }
 
-// New cria o servidor sobre conn (normalmente um *net.UDPConn).
 func New(conn transport.PacketConn, cfg Config) (*Server, error) {
 	if cfg.Catalog == nil {
-		return nil, errors.New("server: Catalog obrigatório")
+		return nil, errors.New("server: Catalog obrigatorio")
 	}
 	if cfg.Password == "" {
-		return nil, errors.New("server: senha obrigatória")
+		return nil, errors.New("server: senha obrigatoria")
 	}
 	if cfg.SessionIdle <= 0 {
 		cfg.SessionIdle = 2 * time.Minute
@@ -108,9 +95,9 @@ func New(conn transport.PacketConn, cfg Config) (*Server, error) {
 	}, nil
 }
 
-// WarmHashes calcula o SHA-256 de todos os arquivos do catálogo, para que o
-// primeiro GET não pare o laço principal lendo 80 MB. Registra os hashes no
-// log (são o "hash original" do relatório).
+// Calcula os hashes na partida: o GET e atendido no laco principal, e ler um
+// arquivo de 80 MB ali travaria todos os clientes. O log serve de "hash
+// original" no relatorio.
 func (s *Server) WarmHashes() error {
 	entries, err := s.cfg.Catalog.List()
 	if err != nil {
@@ -121,13 +108,11 @@ func (s *Server) WarmHashes() error {
 		if err != nil {
 			return fmt.Errorf("hash de %q: %w", e.Name, err)
 		}
-		s.log.Info("arquivo disponível", "nome", e.Name, "bytes", e.Size, "sha256", hex.EncodeToString(sum[:]))
+		s.log.Info("arquivo disponivel", "nome", e.Name, "bytes", e.Size, "sha256", hex.EncodeToString(sum[:]))
 	}
 	return nil
 }
 
-// Serve atende até ctx ser cancelado ou o socket falhar. Ao sair, cancela as
-// transferências em andamento e espera que terminem.
 func (s *Server) Serve(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer func() {
@@ -141,7 +126,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return nil
 		}
-		// Prazo curto para checar ctx e limpar sessões periodicamente.
+		// Prazo curto para checar ctx e limpar sessoes periodicamente.
 		s.conn.SetReadDeadline(time.Now().Add(time.Second))
 		n, addr, err := s.conn.ReadFrom(buf)
 		if time.Since(lastSweep) > time.Second {
@@ -161,7 +146,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 }
 
-// handle trata um datagrama recebido. dg é reutilizado depois do retorno.
+// dg e reutilizado depois do retorno; quem guardar precisa copiar.
 func (s *Server) handle(ctx context.Context, dg []byte, addr net.Addr) {
 	h, p, err := wire.Decode(dg)
 	if err != nil {
@@ -178,11 +163,10 @@ func (s *Server) handle(ctx context.Context, dg []byte, addr net.Addr) {
 	case wire.TypeAuth, wire.TypeList, wire.TypeGet, wire.TypePut:
 		s.handleRequest(ctx, h, p, addr)
 	default:
-		// Tipos que só o servidor envia (CHALLENGE, META, ...): ignorados.
+		// Tipos que so o servidor envia (CHALLENGE, META, ...): ignorados.
 	}
 }
 
-// route entrega um datagrama de transferência à vconn correspondente.
 func (s *Server) route(h wire.Header, dg []byte, addr net.Addr) {
 	key := xferKey{h.SessionID, h.TransferID}
 	s.mu.Lock()
@@ -197,11 +181,10 @@ func (s *Server) route(h wire.Header, dg []byte, addr net.Addr) {
 	case ok && t.addr == addr.String():
 		t.vc.push(append([]byte(nil), dg...))
 	case done && h.Type == wire.TypeFin:
-		s.conn.WriteTo(fin.reply, addr) // FIN repetido após o fim: reconfirma
+		s.conn.WriteTo(fin.reply, addr) // FIN repetido apos o fim: reconfirma
 	}
 }
 
-// reply codifica e envia uma resposta.
 func (s *Server) reply(addr net.Addr, h wire.Header, payload []byte) []byte {
 	buf := make([]byte, wire.MaxDatagram)
 	n, err := wire.Encode(buf, h, payload)
@@ -213,14 +196,13 @@ func (s *Server) reply(addr net.Addr, h wire.Header, payload []byte) []byte {
 	return buf[:n]
 }
 
-// sweep remove sessões ociosas e respostas finais expiradas.
 func (s *Server) sweep(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, sess := range s.sessions {
 		if sess.active == 0 && now.Sub(sess.lastSeen) > s.cfg.SessionIdle {
 			delete(s.sessions, id)
-			s.log.Debug("sessão expirada", "sessão", fmt.Sprintf("%016x", id))
+			s.log.Debug("sessao expirada", "sessao", fmt.Sprintf("%016x", id))
 		}
 	}
 	for k, f := range s.finished {

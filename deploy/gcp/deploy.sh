@@ -1,37 +1,28 @@
 #!/usr/bin/env bash
-# Envia o sigma-server para a VM criada pelo OpenTofu/Terraform no Google Cloud e
-# o sobe como serviço systemd. Gera, na VM, o arquivo de teste determinístico — o
-# MESMO conteúdo pode ser gerado localmente (veja o fim do script) para que o
-# servidor local e o da nuvem sirvam um arquivo com o mesmo SHA-256.
+# Uso: ./deploy.sh   (variaveis abaixo podem ser sobrescritas pelo ambiente)
 #
-# Uso:
-#   ./deploy.sh
-#   SIGMA_PASSWORD=outra ./deploy.sh
-#   FILE_SIZE=83886080 ./deploy.sh
-#
-# Pré-requisitos: tofu/terraform já aplicado, chave SSH e o ambiente nix do
-# projeto (para o cross-compile de Go).
+# O arquivo de teste e gerado na VM em vez de enviado: subir 80 MiB por SSH e
+# lento, e o gerador deterministico (AES-CTR com semente fixa) produz o mesmo
+# conteudo localmente, entao os dois servidores da mini-CDN servem o mesmo
+# SHA-256.
 set -euo pipefail
 
 cd "$(dirname "$0")"
 REPO_ROOT="$(cd ../.. && pwd)"
 
-# ---- parâmetros ----
 SIGMA_PASSWORD="${SIGMA_PASSWORD:-segredo}"
 UDP_PORT="${UDP_PORT:-9000}"
 DASH_PORT="${DASH_PORT:-8080}"
 WINDOW="${WINDOW:-1024}"
 FILE_NAME="${FILE_NAME:-teste.bin}"
 FILE_SIZE="${FILE_SIZE:-83886080}"  # 80 MiB
-FILE_SEED="${FILE_SEED:-sigma-rc2}" # semente do gerador determinístico
+FILE_SEED="${FILE_SEED:-sigma-rc2}" # mesma semente = mesmo arquivo
 GOARCH_TARGET="${GOARCH_TARGET:-amd64}"
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519}"
 
 SSH_OPTS=(-i "$SSH_KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o UserKnownHostsFile="$HOME/.ssh/known_hosts")
 
-# ---- descobre IP e usuário ----
-# VM criada à mão (sem tofu): passe SIGMA_IP (e SIGMA_SSH_USER). Caso contrário,
-# lê do estado do tofu/terraform.
+# SIGMA_IP permite usar uma VM criada a mao, sem estado do tofu.
 if [ -n "${SIGMA_IP:-}" ]; then
   IP="$SIGMA_IP"
   REMOTE_USER="${SIGMA_SSH_USER:-$USER}"
@@ -48,11 +39,11 @@ if [ -z "$IP" ]; then
 fi
 echo "VM na nuvem: ${REMOTE_USER}@${IP}"
 
-# ---- cross-compile ----
+# Binario estatico (CGO_ENABLED=0) para nao depender da libc da imagem.
 echo "compilando sigma-server para linux/${GOARCH_TARGET}..."
 BIN="$(mktemp -d)/sigma-server"
 ( cd "$REPO_ROOT" && nix develop path:. -c env GOOS=linux GOARCH="$GOARCH_TARGET" CGO_ENABLED=0 go build -o "$BIN" ./cmd/sigma-server )
-echo "binário: $(du -h "$BIN" | cut -f1)"
+echo "binario: $(du -h "$BIN" | cut -f1)"
 
 gen_file_cmd="openssl enc -aes-256-ctr -pass pass:${FILE_SEED} -nosalt -in /dev/zero 2>/dev/null | head -c ${FILE_SIZE} > ${REMOTE_DIR}/shared/${FILE_NAME}"
 
@@ -93,15 +84,15 @@ sudo systemctl --no-pager --lines=5 status sigma.service || true
 REMOTE
 
 echo
-echo "=== pronto — servidor na nuvem no ar ==="
+echo "servidor na nuvem no ar."
 echo
-echo "1) suba o SEGUNDO servidor na SUA máquina (outro terminal), com o mesmo arquivo:"
+echo "1) suba o SEGUNDO servidor na sua maquina (outro terminal), com o mesmo arquivo:"
 echo "   mkdir -p shared"
 echo "   openssl enc -aes-256-ctr -pass pass:${FILE_SEED} -nosalt -in /dev/zero 2>/dev/null | head -c ${FILE_SIZE} > shared/${FILE_NAME}"
 echo "   export SIGMA_PASSWORD='${SIGMA_PASSWORD}'"
 echo "   bin/sigma-server -bind :${UDP_PORT} -dir shared -window ${WINDOW} -dashboard :${DASH_PORT}"
 echo
-echo "2) rode o cliente (escolhe o de menor RTT — deve ser o local):"
+echo "2) rode o cliente (escolhe o de menor RTT, deve ser o local):"
 echo "   export SIGMA_PASSWORD='${SIGMA_PASSWORD}'"
 echo "   bin/sigma-client -servers ${IP}:${UDP_PORT},127.0.0.1:${UDP_PORT} -pings 10 probe"
 echo "   bin/sigma-client -servers ${IP}:${UDP_PORT},127.0.0.1:${UDP_PORT} -o downloads get ${FILE_NAME}"

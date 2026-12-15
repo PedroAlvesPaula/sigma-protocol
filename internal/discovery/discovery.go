@@ -1,9 +1,9 @@
-// Package discovery implementa a seleção de servidor da mini-CDN: o cliente
-// envia PINGs a todos os servidores configurados, mede o RTT de cada um no
-// relógio local e escolhe o de menor RTT mediano.
+// Package discovery escolhe o servidor da mini-CDN pelo menor RTT mediano,
+// medido pelo proprio cliente com PINGs.
 //
-// Diferente de uma CDN real, não há DNS, anycast nem informação de carga: a
-// decisão é tomada só pelo cliente, com medição ativa (ver docs/aplicacao.md).
+// Mediana em vez de media para um PONG atrasado nao decidir a escolha. Nao ha
+// DNS, anycast nem informacao de carga como numa CDN real; a medicao ativa no
+// cliente foi o suficiente para o escopo (ver docs/aplicacao.md).
 package discovery
 
 import (
@@ -22,11 +22,10 @@ import (
 	"github.com/PedroAlvesPaula/sigma-protocol/internal/wire"
 )
 
-// Config parametriza a sondagem.
 type Config struct {
-	Count      int           // PINGs por servidor (padrão 5)
-	Timeout    time.Duration // espera máxima por rodada (padrão 1 s)
-	MinReplies int           // PONGs necessários para o servidor ser elegível (padrão 3)
+	Count      int           // padrao 5
+	Timeout    time.Duration // por rodada, padrao 1s
+	MinReplies int           // PONGs para o servidor ser elegivel, padrao 3
 }
 
 func (c Config) withDefaults() Config {
@@ -42,16 +41,14 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-// Result é a medição de um servidor.
 type Result struct {
 	Addr   net.Addr
 	Sent   int
-	RTTs   []time.Duration // uma amostra por PONG válido, na ordem de chegada
-	Median time.Duration   // mediana de RTTs; 0 se não houve resposta
-	OK     bool            // recebeu pelo menos MinReplies PONGs
+	RTTs   []time.Duration // ordem de chegada
+	Median time.Duration   // 0 se nao houve resposta
+	OK     bool            // recebeu pelo menos MinReplies
 }
 
-// Lost retorna quantos PINGs ficaram sem resposta.
 func (r Result) Lost() int { return r.Sent - len(r.RTTs) }
 
 type pending struct {
@@ -60,12 +57,10 @@ type pending struct {
 	sent   time.Time
 }
 
-// Probe mede o RTT de cada servidor. Em cada rodada envia um PING a todos e
-// espera as respostas até cfg.Timeout; PONGs atrasados de rodadas anteriores
-// ainda contam (o RTT é medido a partir do envio do próprio PING).
-//
-// Cada PING tem Seq único e nonce aleatório; o PONG precisa ecoar os dois e
-// vir do endereço para o qual o PING foi enviado.
+// PONG atrasado de rodada anterior ainda conta, porque o RTT e medido a
+// partir do envio do proprio PING; descartar puniria servidores distantes.
+// Seq unico + nonce + endereco de origem evitam aceitar PONG forjado ou de
+// outro servidor.
 func Probe(ctx context.Context, conn transport.PacketConn, servers []net.Addr, cfg Config) ([]Result, error) {
 	cfg = cfg.withDefaults()
 	results := make([]Result, len(servers))
@@ -93,7 +88,7 @@ func Probe(ctx context.Context, conn transport.PacketConn, servers []net.Addr, c
 			round[seq] = true
 			results[i].Sent++
 			if _, err := conn.WriteTo(out[:n], s); err != nil {
-				// Servidor inalcançável (ex.: endereço inválido): conta como perda.
+				// Servidor inalcancavel (ex.: endereco invalido): conta como perda.
 				delete(round, seq)
 			}
 		}
@@ -141,11 +136,9 @@ func Probe(ctx context.Context, conn transport.PacketConn, servers []net.Addr, c
 	return results, nil
 }
 
-// ErrNoServer indica que nenhum servidor respondeu o suficiente.
-var ErrNoServer = errors.New("nenhum servidor disponível")
+var ErrNoServer = errors.New("nenhum servidor disponivel")
 
-// Choose retorna o índice do servidor elegível (OK) de menor RTT mediano. Em
-// empate vence o que aparece primeiro na configuração.
+// Empate fica com o primeiro da lista, para o resultado ser deterministico.
 func Choose(results []Result) (int, error) {
 	best := -1
 	for i, r := range results {
@@ -159,7 +152,6 @@ func Choose(results []Result) (int, error) {
 	return best, nil
 }
 
-// Median retorna a mediana das amostras (0 se vazio).
 func Median(ds []time.Duration) time.Duration {
 	if len(ds) == 0 {
 		return 0

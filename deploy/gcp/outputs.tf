@@ -1,10 +1,10 @@
 output "server_ip" {
-  description = "IP público da VM na nuvem."
+  description = "IP publico da VM."
   value       = google_compute_instance.server.network_interface[0].access_config[0].nat_ip
 }
 
 output "ssh_user" {
-  description = "Usuário SSH da VM."
+  description = "Usuario SSH da VM."
   value       = var.ssh_user
 }
 
@@ -14,5 +14,5 @@ output "ssh" {
 }
 
 output "next_step" {
-  value = "Rode: ./deploy.sh  (envia o binário e sobe o servidor na nuvem). Depois suba um servidor local e rode: sigma-client -servers ${google_compute_instance.server.network_interface[0].access_config[0].nat_ip}:${var.udp_port},127.0.0.1:${var.udp_port} probe"
+  value = "Rode: ./deploy.sh  (envia o binario e sobe o servidor na nuvem). Depois suba um servidor local e rode: sigma-client -servers ${google_compute_instance.server.network_interface[0].access_config[0].nat_ip}:${var.udp_port},127.0.0.1:${var.udp_port} probe"
 }

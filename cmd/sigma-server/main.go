@@ -1,9 +1,9 @@
-// Comando sigma-server: servidor de arquivos Sigma sobre UDP.
+// Uso:
 //
 //	SIGMA_PASSWORD=segredo sigma-server -bind :9000 -dir ./shared
 //
-// A senha vem da variável de ambiente SIGMA_PASSWORD (não de flag, para não
-// aparecer em `ps` nem no histórico do shell).
+// A senha vem de variavel de ambiente e nao de flag para nao aparecer em
+// `ps` nem no historico do shell.
 package main
 
 import (
@@ -25,15 +25,15 @@ import (
 )
 
 func main() {
-	bind := flag.String("bind", "127.0.0.1:9000", "endereço UDP do servidor (use :9000 para todas as interfaces)")
-	dir := flag.String("dir", "./shared", "diretório de arquivos compartilhados (recebe também os uploads)")
-	window := flag.Int("window", xfer.DefaultConfig.Window, "janela de transmissão em blocos")
-	rto := flag.Duration("rto", xfer.DefaultConfig.RTO, "timeout de retransmissão")
+	bind := flag.String("bind", "127.0.0.1:9000", "endereco UDP do servidor (use :9000 para todas as interfaces)")
+	dir := flag.String("dir", "./shared", "diretorio de arquivos compartilhados (recebe tambem os uploads)")
+	window := flag.Int("window", xfer.DefaultConfig.Window, "janela de transmissao em blocos")
+	rto := flag.Duration("rto", xfer.DefaultConfig.RTO, "timeout de retransmissao")
 	debug := flag.Bool("v", false, "log detalhado")
-	dash := flag.String("dashboard", "", "endereço HTTP do dashboard web (ex.: :8080); vazio desliga")
-	// Simulação de rede na própria aplicação (para testes sem tc netem).
-	loss := flag.Float64("sim-loss", 0, "simulação: probabilidade de descartar cada datagrama enviado (0 a 1)")
-	delay := flag.Duration("sim-delay", 0, "simulação: atraso adicionado a cada datagrama enviado")
+	dash := flag.String("dashboard", "", "endereco HTTP do dashboard web (ex.: :8080); vazio desliga")
+	// Simulacao na propria aplicacao, para testar onde nao ha tc netem.
+	loss := flag.Float64("sim-loss", 0, "simulacao: probabilidade de descartar cada datagrama enviado (0 a 1)")
+	delay := flag.Duration("sim-delay", 0, "simulacao: atraso adicionado a cada datagrama enviado")
 	flag.Parse()
 
 	level := slog.LevelInfo
@@ -70,7 +70,8 @@ func run(log *slog.Logger, bind, dir string, window int, rto time.Duration, loss
 	if err != nil {
 		return err
 	}
-	// Buffers maiores reduzem descartes no socket com janelas grandes.
+	// Com janela grande os datagramas chegam em rajada e o buffer padrao do
+	// kernel descartaria parte deles antes do Serve ler.
 	udp.SetReadBuffer(8 << 20)
 	udp.SetWriteBuffer(8 << 20)
 
@@ -84,7 +85,7 @@ func run(log *slog.Logger, bind, dir string, window int, rto time.Duration, loss
 			return err
 		}
 		conn = lc
-		log.Warn("simulação de rede ativa", "perda", loss, "atraso", delay)
+		log.Warn("simulacao de rede ativa", "perda", loss, "atraso", delay)
 	}
 	defer conn.Close()
 
@@ -103,7 +104,7 @@ func run(log *slog.Logger, bind, dir string, window int, rto time.Duration, loss
 	if err != nil {
 		return err
 	}
-	log.Info("calculando SHA-256 dos arquivos", "diretório", dir)
+	log.Info("calculando SHA-256 dos arquivos", "diretorio", dir)
 	if err := srv.WarmHashes(); err != nil {
 		return err
 	}
@@ -117,12 +118,11 @@ func run(log *slog.Logger, bind, dir string, window int, rto time.Duration, loss
 		}
 		log.Info("dashboard web no ar", "url", "http://"+httpHost(addr))
 	}
-	log.Info("servidor no ar", "endereço", udp.LocalAddr().String(), "janela", window)
+	log.Info("servidor no ar", "endereco", udp.LocalAddr().String(), "janela", window)
 	return srv.Serve(ctx)
 }
 
-// httpHost torna o endereço de escuta amigável para o navegador: endereços
-// "qualquer interface" (vazio, 0.0.0.0, ::) viram localhost.
+// Endereco "qualquer interface" (vazio, 0.0.0.0, ::) nao abre no navegador.
 func httpHost(addr string) string {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {

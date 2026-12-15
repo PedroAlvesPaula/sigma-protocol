@@ -12,7 +12,6 @@ import (
 	"github.com/PedroAlvesPaula/sigma-protocol/internal/wire"
 )
 
-// drain lê de c até não chegar nada por idle e devolve os datagramas lidos.
 func drain(t *testing.T, c PacketConn, idle time.Duration) [][]byte {
 	t.Helper()
 	var out [][]byte
@@ -48,8 +47,7 @@ func newLossy(t *testing.T, inner PacketConn, cfg LossyConfig) *LossyConn {
 	return c
 }
 
-// Critério: com 5% de perda e 100.000 datagramas, a perda medida fica entre
-// 4,5% e 5,5%.
+// 5% de perda em 100000 datagramas deve medir entre 4.5% e 5.5%.
 func TestLossRate(t *testing.T) {
 	const total = 100_000
 	a, b := Pipe(total)
@@ -68,12 +66,12 @@ func TestLossRate(t *testing.T) {
 		t.Fatalf("perda medida %.4f fora de [0,045; 0,055]", loss)
 	}
 	if st := l.Stats().Send; st.Packets != total || int(st.Dropped) != total-len(got) {
-		t.Fatalf("estatísticas inconsistentes: %+v", st)
+		t.Fatalf("estatisticas inconsistentes: %+v", st)
 	}
 }
 
-// A perda também pode ser aplicada na recepção (útil quando só um lado é
-// envolvido, por exemplo sobre um socket UDP real).
+// Perda na recepcao serve quando so um lado usa o simulador, como sobre um
+// socket UDP real.
 func TestRecvLossRate(t *testing.T) {
 	const total = 20_000
 	a, b := Pipe(total)
@@ -89,7 +87,7 @@ func TestRecvLossRate(t *testing.T) {
 		t.Fatalf("entregues %.3f, esperado ~0,5", ratio)
 	}
 	if st := l.Stats(); st.Recv.Packets != total || st.Send.Packets != 0 {
-		t.Fatalf("estatísticas: %+v", st)
+		t.Fatalf("estatisticas: %+v", st)
 	}
 }
 
@@ -107,20 +105,20 @@ func runScenario(t *testing.T, seed uint64) [][]byte {
 	return drain(t, b, 50*time.Millisecond)
 }
 
-// Critério: mesma semente → mesma sequência de eventos.
+// Mesma semente, mesma sequencia de eventos: experimentos reproduziveis.
 func TestDeterministic(t *testing.T) {
 	first := runScenario(t, 7)
 	second := runScenario(t, 7)
 	if !slices.EqualFunc(first, second, slices.Equal) {
-		t.Fatal("mesma semente produziu sequências diferentes")
+		t.Fatal("mesma semente produziu sequencias diferentes")
 	}
 	other := runScenario(t, 8)
 	if slices.EqualFunc(first, other, slices.Equal) {
-		t.Fatal("sementes diferentes produziram a mesma sequência")
+		t.Fatal("sementes diferentes produziram a mesma sequencia")
 	}
 }
 
-// Critério: datagrama corrompido pelo simulador é rejeitado por wire.Decode.
+// A corrupcao do simulador tem que ser pega pelo CRC, senao nao testa nada.
 func TestCorruptionRejectedByDecode(t *testing.T) {
 	const total = 5000
 	a, b := Pipe(total)
@@ -158,11 +156,11 @@ func TestDuplicate(t *testing.T) {
 		l.WriteTo(seqPacket(i), nil)
 	}
 	if got := drain(t, b, 50*time.Millisecond); len(got) != 200 {
-		t.Fatalf("esperadas 200 cópias, recebidas %d", len(got))
+		t.Fatalf("esperadas 200 copias, recebidas %d", len(got))
 	}
 }
 
-// Atraso com jitter entrega tudo, depois do atraso mínimo e fora de ordem.
+// Jitter reordena mas nao perde, e nada chega antes do atraso minimo.
 func TestDelayAndReorder(t *testing.T) {
 	const total = 300
 	a, b := Pipe(0)
@@ -174,7 +172,7 @@ func TestDelayAndReorder(t *testing.T) {
 		l.WriteTo(seqPacket(i), nil)
 	}
 	if elapsed := time.Since(start); elapsed > 10*time.Millisecond {
-		t.Fatalf("WriteTo bloqueou por %v; o envio não deve dormir", elapsed)
+		t.Fatalf("WriteTo bloqueou por %v; o envio nao deve dormir", elapsed)
 	}
 
 	buf := make([]byte, 16)
@@ -195,12 +193,12 @@ func TestDelayAndReorder(t *testing.T) {
 		seqs[i] = binary.BigEndian.Uint32(p)
 	}
 	if slices.IsSorted(seqs) {
-		t.Fatal("jitter não produziu reordenação")
+		t.Fatal("jitter nao produziu reordenacao")
 	}
 	slices.Sort(seqs)
 	for i, s := range seqs {
 		if s != uint32(i) {
-			t.Fatalf("faltou ou repetiu datagrama: posição %d = %d", i, s)
+			t.Fatalf("faltou ou repetiu datagrama: posicao %d = %d", i, s)
 		}
 	}
 }
@@ -215,13 +213,13 @@ func TestCloseCancelsPendingDeliveries(t *testing.T) {
 	l.WriteTo([]byte("x"), nil)
 	l.Close()
 	if got := drain(t, b, 80*time.Millisecond); len(got) != 0 {
-		t.Fatalf("entrega após Close: %d datagramas", len(got))
+		t.Fatalf("entrega apos Close: %d datagramas", len(got))
 	}
 	if _, err := l.WriteTo([]byte("y"), nil); !errors.Is(err, net.ErrClosed) {
-		t.Fatalf("WriteTo após Close: %v", err)
+		t.Fatalf("WriteTo apos Close: %v", err)
 	}
 	if _, _, err := l.ReadFrom(make([]byte, 1)); !errors.Is(err, net.ErrClosed) {
-		t.Fatalf("ReadFrom após Close: %v", err)
+		t.Fatalf("ReadFrom apos Close: %v", err)
 	}
 }
 
@@ -236,28 +234,27 @@ func TestInvalidConfig(t *testing.T) {
 	}
 	for _, cfg := range bad {
 		if _, err := NewLossyConn(a, cfg); err == nil {
-			t.Fatalf("configuração inválida aceita: %+v", cfg)
+			t.Fatalf("configuracao invalida aceita: %+v", cfg)
 		}
 	}
 }
 
-// LossyConn sobre UDP real, com falhas nos dois sentidos aplicadas pelo
-// mesmo lado.
+// Sobre UDP real, com as falhas dos dois sentidos aplicadas pelo mesmo lado.
 func TestLossyOverUDP(t *testing.T) {
 	ca, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
-		t.Skipf("UDP indisponível: %v", err)
+		t.Skipf("UDP indisponivel: %v", err)
 	}
 	cb, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		ca.Close()
-		t.Skipf("UDP indisponível: %v", err)
+		t.Skipf("UDP indisponivel: %v", err)
 	}
 	defer cb.Close()
 	l := newLossy(t, ca, LossyConfig{Seed: 1, Send: Impairment{Loss: 0.2}, Recv: Impairment{Loss: 0.2}})
 
-	// A leitura acontece em paralelo à escrita para que o buffer do socket
-	// receptor não transborde e se confunda com a perda simulada.
+	// Le em paralelo a escrita: se o buffer do socket transbordar, a perda
+	// real se mistura com a simulada e a medicao perde sentido.
 	countWhileSending := func(r PacketConn, send func()) int {
 		got := make(chan int)
 		go func() {
@@ -277,21 +274,30 @@ func TestLossyOverUDP(t *testing.T) {
 	}
 
 	const total = 2000
+	// Sem pausas, a rajada estoura o buffer do socket (o padrao do kernel e
+	// pequeno) e essa perda real se soma a simulada, deixando o teste instavel.
+	pace := func(i uint32) {
+		if i%50 == 49 {
+			time.Sleep(time.Millisecond)
+		}
+	}
 	sent := countWhileSending(cb, func() {
 		for i := range uint32(total) {
 			if _, err := l.WriteTo(seqPacket(i), cb.LocalAddr()); err != nil {
 				t.Error(err)
 				return
 			}
+			pace(i)
 		}
 	})
 	received := countWhileSending(l, func() {
 		for i := range uint32(total) {
 			cb.WriteTo(seqPacket(i), l.LocalAddr())
+			pace(i)
 		}
 	})
 	t.Logf("UDP: enviados %d/%d, recebidos %d/%d", sent, total, received, total)
-	for name, n := range map[string]int{"envio": sent, "recepção": received} {
+	for name, n := range map[string]int{"envio": sent, "recepcao": received} {
 		if r := float64(n) / total; r < 0.75 || r > 0.85 {
 			t.Fatalf("%s: entregues %.3f, esperado ~0,8", name, r)
 		}

@@ -46,13 +46,13 @@ amostra continuar visível.
 
 ## O que cada métrica significa
 
-| Cartão | Emissor (servidor no download / cliente no upload) | Receptor (cliente no download) |
+| Métrica | Emissor (servidor no download / cliente no upload) | Receptor (cliente no download) |
 | ------ | --- | --- |
 | **Throughput** | bytes confirmados · 8 / tempo | bytes escritos · 8 / tempo |
 | **RTT** | médio/mín/máx (regra de Karn) | — (medido só pelo emissor) |
 | **Janela atual** | janela efetiva + blocos em trânsito + janela do par | janela anunciada ao emissor |
 | **Retransmissões** | DATA reenviados e % sobre o total | — |
-| **Perdas** | perda estimada = taxa de retransmissão | duplicados + corrompidos + fora da janela |
+| **Perdas** (receptor: "Descartes") | perda estimada = taxa de retransmissão | duplicados + corrompidos + fora da janela |
 
 > A "perda estimada" do emissor é a taxa de retransmissão (proxy observável da
 > perda). A taxa de perda "real" do experimento vem do simulador/`netem`, como

@@ -2,11 +2,9 @@ package wire
 
 import "fmt"
 
-// MsgType identifica o tipo de mensagem (campo Type, offset 5).
-//
-// Os códigos são agrupados por função para facilitar a leitura de capturas:
-// 0x0_ autenticação, 0x1_ operações, 0x2_ transferência, 0x3_ diversos.
-// O valor zero é inválido.
+// Codigos agrupados pelo nibble alto (0x0_ autenticacao, 0x1_ operacoes,
+// 0x2_ transferencia, 0x3_ diversos) para ficarem legiveis numa captura.
+// Zero fica reservado como invalido, assim um buffer zerado nunca passa.
 type MsgType uint8
 
 const (
@@ -52,13 +50,11 @@ var typeNames = map[MsgType]string{
 	TypePong:       "PONG",
 }
 
-// Valid informa se t é um tipo definido na versão 1.
 func (t MsgType) Valid() bool {
 	_, ok := typeNames[t]
 	return ok
 }
 
-// String retorna o nome do tipo, ou "UNKNOWN(0xNN)" se não estiver definido.
 func (t MsgType) String() string {
 	if name, ok := typeNames[t]; ok {
 		return name

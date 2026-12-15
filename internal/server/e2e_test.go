@@ -26,7 +26,7 @@ import (
 
 const password = "senha-de-teste"
 
-// Parâmetros curtos para os testes com perda terminarem rápido.
+// Parametros curtos para os testes com perda terminarem rapido.
 var (
 	testXfer    = xfer.Config{RTO: 20 * time.Millisecond, MaxRetries: 30, Linger: 100 * time.Millisecond}
 	testControl = control.Config{Timeout: 50 * time.Millisecond, MaxTimeout: 200 * time.Millisecond, Attempts: 20}
@@ -39,8 +39,6 @@ type env struct {
 	srvConn              transport.PacketConn
 }
 
-// setup sobe um servidor e um cliente ligados por um Pipe em memória com as
-// falhas im aplicadas nos dois sentidos.
 func setup(t *testing.T, im transport.Impairment, pass string) *env {
 	t.Helper()
 	e := &env{serverDir: t.TempDir(), clientDir: t.TempDir()}
@@ -110,7 +108,7 @@ func ctxT(t *testing.T) context.Context {
 func TestFullFlow(t *testing.T) {
 	scenarios := map[string]transport.Impairment{
 		"sem perda": {},
-		// 5% de perda por sentido, duplicação, corrupção e reordenação.
+		// 5% de perda por sentido, duplicacao, corrupcao e reordenacao.
 		"com falhas": {Loss: 0.05, Duplicate: 0.02, Corrupt: 0.02, Delay: time.Millisecond, Jitter: 2 * time.Millisecond},
 	}
 	for name, im := range scenarios {
@@ -141,7 +139,7 @@ func TestFullFlow(t *testing.T) {
 			}
 			got, _ := os.ReadFile(filepath.Join(e.clientDir, "dados.bin"))
 			if !bytes.Equal(got, data) {
-				t.Fatal("conteúdo baixado difere")
+				t.Fatal("conteudo baixado difere")
 			}
 			if _, err := e.client.Get(ctx, "vazio.txt", e.cliCat); err != nil {
 				t.Fatalf("Get vazio: %v", err)
@@ -159,10 +157,10 @@ func TestFullFlow(t *testing.T) {
 			}
 			got, _ = os.ReadFile(filepath.Join(e.serverDir, "envio.bin"))
 			if !bytes.Equal(got, up) {
-				t.Fatal("conteúdo enviado difere")
+				t.Fatal("conteudo enviado difere")
 			}
 
-			// Erros de aplicação
+			// Erros de aplicacao
 			if _, err := e.client.Get(ctx, "nao-existe", e.cliCat); !proto.IsCode(err, proto.CodeNotFound) {
 				t.Fatalf("GET inexistente: %v", err)
 			}
@@ -183,14 +181,14 @@ func TestWrongPassword(t *testing.T) {
 	if !proto.IsCode(err, proto.CodeAuthFailed) {
 		t.Fatalf("esperado AUTH_FAILED, obtido %v", err)
 	}
-	// Sem autenticação, operações são recusadas.
+	// Sem autenticacao, operacoes sao recusadas.
 	if _, err := e.client.List(ctx); !proto.IsCode(err, proto.CodeNotAuthenticated) {
-		t.Fatalf("LIST sem autenticação: %v", err)
+		t.Fatalf("LIST sem autenticacao: %v", err)
 	}
 }
 
-// Um servidor que corrompe o arquivo (hash anunciado errado) faz o cliente
-// recusar o download e não deixar arquivo no destino.
+// Hash anunciado errado: o cliente recusa o download e nao deixa arquivo
+// parcial no destino.
 func TestGetHashMismatch(t *testing.T) {
 	e := setup(t, transport.Impairment{}, password)
 	ctx := ctxT(t)
@@ -229,7 +227,7 @@ func TestListPagination(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(p) > wire.MaxPayload {
-			t.Fatalf("página com %d bytes", len(p))
+			t.Fatalf("pagina com %d bytes", len(p))
 		}
 		var res proto.ListResult
 		if err := proto.Unmarshal(p, &res); err != nil {
@@ -240,6 +238,6 @@ func TestListPagination(t *testing.T) {
 		pages++
 	}
 	if len(all) != len(entries) || pages < 2 {
-		t.Fatalf("%d entradas em %d páginas", len(all), pages)
+		t.Fatalf("%d entradas em %d paginas", len(all), pages)
 	}
 }
